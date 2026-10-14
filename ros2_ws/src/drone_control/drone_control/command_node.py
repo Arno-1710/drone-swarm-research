@@ -118,7 +118,7 @@ class CommandNode(Node):
         self.pos[2] = 0.0
         self.get_logger().info('Land -> altitude 0 m')
 
-    def handle(self, line: str):
+    def process_command(self, line: str):
         parts = line.strip().split()
         if not parts:
             return
@@ -156,7 +156,7 @@ def main(args=None):
 
     def reader():
         for line in sys.stdin:
-            node.handle(line)
+            node.process_command(line)
 
     threading.Thread(target=reader, daemon=True).start()
 
