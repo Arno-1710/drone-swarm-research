@@ -26,6 +26,7 @@ A full drone simulation stack on Ubuntu: **ROS 2 (Jazzy) + PX4 + Micro XRCE-DDS 
 | Question | Doc |
 |----------|-----|
 | What are all the programs? | [docs/CODEMAP.md](docs/CODEMAP.md) |
+| How does it all connect? (diagrams) | [docs/DIAGRAMS.md](docs/DIAGRAMS.md) |
 | How do I run / extend the sim? | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Ports, DDS namespaces, gotchas? | [docs/TOPOLOGY.md](docs/TOPOLOGY.md) |
 
@@ -36,6 +37,7 @@ drone-sim/
 ├── setup.sh                # one-time environment bootstrap
 ├── docs/
 │   ├── CODEMAP.md          # what every program does
+│   ├── DIAGRAMS.md         # how everything connects (visual)
 │   ├── ARCHITECTURE.md     # how to run + how to add features
 │   └── TOPOLOGY.md         # ports / DDS / process map
 ├── docker/
