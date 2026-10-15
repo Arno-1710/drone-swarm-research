@@ -152,6 +152,41 @@ To run **two PX4 drones** (Milestone 3). Verified actual values:
 
 ---
 
+## 6b. Swarm coordinator — per-drone local frames (Milestone 4)
+
+`swarm_coordinator` runs the leader-follower behaviour through the M2 service
+seam only (no `px4_msgs`, no `/fmu` topics → autopilot-agnostic). But the two
+drones do **NOT share a coordinate frame**:
+
+> **Each PX4 SITL instance has its own local NED origin at its Gazebo spawn
+> point.** Drone 0 spawns at Gazebo `(0,0)`, drone 1 at `(0,2)`. Gazebo ENU
+> `(x=E, y=N, z=Up)` → NED `(N,E,Down)`, so drone 1's origin sits **+2 m North**
+> of drone 0's. Measured at-rest global position confirmed dlat ≈ 1.83e-5° ≈
+> **2.03 m**, matching the spawn.
+
+To command a follower to a *world* position, the coordinator converts:
+
+```
+follower_target (in follower frame) = leader_pos (in leader frame)
+                                      + spacing − frame_offset
+```
+
+where `frame_offset` = follower origin relative to leader origin, in NED
+`(2,0,0)` for the default spawn. The coordinator derives it from the
+`spawn_poses` param (Gazebo ENU) via `gz_pose_to_ned()`. **If you change the
+spawn poses in `start_sim_multi.sh`, update `spawn_poses` to match.**
+
+Mission phases: `IDLE → TAKEOFF → FOLLOW → HOLD → LAND → DONE`.
+`HOLD` (a fixed `hold_settle_sec` dwell after the leader reaches its final
+waypoint) keeps the follower tracking so it settles on its offset **before**
+`LAND` — without it the follower lands wherever it happened to be mid-chase.
+
+Verified in a clean run: both climb to exactly −2.0 m, follower holds a stable
+2.0 m offset through a 4-waypoint square (altitude delta 0.00–0.06 m), and both
+land at their own origins. Run it with `./start_sim_multi.sh --swarm`.
+
+---
+
 ## 7. Quick verification commands
 
 ```bash
@@ -184,3 +219,4 @@ PY
 |---|---|---|
 | 2026-10-15 | M1 | Initial capture. PX4 arming fix (NAV_DLL_ACT=0), v3 DDS client, ArduPilot sim option, QGC installed. |
 | 2026-10-15 | M3 | Two-drone model verified. Corrected: MAV_SYS_ID IS auto-offset (rcS:134); one shared XRCE agent on 8888; added GZ_IP=127.0.0.1 + BEST_EFFORT QoS requirements. |
+| 2026-10-15 | M4 | Leader-follower swarm_coordinator (centralized, through the M2 service seam). Fixed offboard nav_state 20→14. Added HOLD settle phase + `--swarm` flag. Documented per-drone local frames + frame_offset. |

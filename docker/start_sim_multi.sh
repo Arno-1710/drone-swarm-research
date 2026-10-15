@@ -18,6 +18,12 @@
 # Usage (inside the container):
 #   ./start_sim_multi.sh               # 2 drones + servers (Ctrl-C tears down)
 #   ./start_sim_multi.sh --no-nodes    # sim + bridge only
+#   ./start_sim_multi.sh --swarm       # 2 drones + swarm_coordinator (Milestone 4)
+#
+# --swarm runs the leader-follower coordinator in the foreground instead of the
+# interactive CLI. The leader (drone1) flies a waypoint square; the follower
+# (drone2) holds a 2 m spacing offset. The mission does NOT auto-start: trigger
+# it from a second shell once both are airborne-ready, OR pass SWARM_AUTOSTART=1.
 # ---------------------------------------------------------------------------
 set -eo pipefail
 # NOT using -u (nounset): ROS 2 setup.bash references unset vars.
@@ -29,6 +35,16 @@ BUILD=$PX4_DIR/build/px4_sitl_default
 PX4_BIN=$BUILD/bin/px4
 
 source "$ROS_SETUP"
+
+# --- Flags --------------------------------------------------------------------
+SWARM=0
+for arg in "$@"; do
+    case "$arg" in
+        --swarm)     SWARM=1 ;;
+        --no-nodes)  ;;  # handled below
+        *)           ;;  # ignore unknown (kept for forward-compat)
+    esac
+done
 
 # --- Same idempotent patches as start_sim.sh ---------------------------------
 # NAV_DLL_ACT: allow arming without a GCS (headless sim).
@@ -133,14 +149,35 @@ if [[ "${1:-}" != "--no-nodes" ]]; then
     echo "      drone1 -> /drone1/drone_control_server/*  (PX4 inst 0)"
     echo "      drone2 -> /drone2/drone_control_server/*  (PX4 inst 1)"
 
-    echo ""
-    echo "==> [4/4] Interactive CLI. Pick a drone by passing its namespace:"
-    echo "      ros2 run drone_control command_node drone1"
-    echo "      ros2 run drone_control command_node drone2"
-    echo "    Ctrl-C to tear everything down."
-    echo ""
-    # Foreground CLI targeting drone1 by default; Ctrl-C stops the stack.
-    ros2 run drone_control command_node drone1
+    if [[ $SWARM -eq 1 ]]; then
+        echo ""
+        echo "==> [4/4] Swarm coordinator (leader-follower, Milestone 4):"
+        echo "      leader=drone1 flies waypoints; follower=drone2 holds spacing 2m"
+        echo "    Trigger the mission from ANOTHER shell:"
+        echo "      ros2 topic pub /drone_coordinator/swarm_coordinator/start \\"
+        echo "        std_msgs/msg/Empty '{}' -1"
+        echo "    Ctrl-C to tear everything down."
+        echo ""
+        # Spawn in the background so autostart (optional) can publish a trigger
+        # after the node has come up; then wait in the foreground.
+        if [[ "${SWARM_AUTOSTART:-0}" == "1" ]]; then
+            ros2 run drone_control swarm_coordinator --ros-args \
+                -r __ns:=/drone_coordinator -p auto_start:=true &
+        else
+            ros2 run drone_control swarm_coordinator --ros-args \
+                -r __ns:=/drone_coordinator &
+        fi
+        wait
+    else
+        echo ""
+        echo "==> [4/4] Interactive CLI. Pick a drone by passing its namespace:"
+        echo "      ros2 run drone_control command_node drone1"
+        echo "      ros2 run drone_control command_node drone2"
+        echo "    Ctrl-C to tear everything down."
+        echo ""
+        # Foreground CLI targeting drone1 by default; Ctrl-C stops the stack.
+        ros2 run drone_control command_node drone1
+    fi
 else
     echo "==> [3/4] Skipping nodes (--no-nodes)."
     wait

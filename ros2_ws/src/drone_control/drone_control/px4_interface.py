@@ -100,10 +100,12 @@ class PX4Interface(DroneInterface):
                                     float(msg.position[2])]
 
     def _on_status(self, msg: VehicleStatus):
-        # VehicleStatus arming_state: 1 = STANDBY(disarmed), 2 = ARMED
+        # VehicleStatus arming_state: 1 = DISARMED, 2 = ARMED
         self._state.armed = (msg.arming_state == 2)
-        # navigation_state 20 = OFFBOARD (PX4 NAVIGATION_STATE_OFFBOARD)
-        self._state.offboard = (msg.nav_state == 20)
+        # navigation_state 14 = OFFBOARD (PX4 NAVIGATION_STATE_OFFBOARD,
+        # see msg/versioned/VehicleStatus.msg). Was wrongly 20 -> offboard
+        # never reported true.
+        self._state.offboard = (msg.nav_state == 14)
 
     # --- offboard stream (must run continuously) --------------------------
     def _stream_offboard(self):
