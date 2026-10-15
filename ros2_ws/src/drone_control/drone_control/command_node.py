@@ -26,6 +26,7 @@ import threading
 
 import rclpy
 from rclpy.node import Node
+from rclpy.executors import ExternalShutdownException
 
 from drone_control_interfaces.srv import Arm, Takeoff, GoTo, Move, Land, Hold
 from drone_control_interfaces.msg import DroneState
@@ -42,7 +43,9 @@ class CommandCli(Node):
         self._base = (f"/{self._ns}/drone_control_server"
                       if self._ns else "/drone_control_server")
 
-        self._clients = {
+        # NOTE: named _srv (NOT _clients) — rclpy's Node uses the private
+        # attribute _clients internally for its executor; shadowing it breaks spin.
+        self._srv = {
             "takeoff": self.create_client(Takeoff, f"{self._base}/takeoff"),
             "goto":    self.create_client(GoTo,    f"{self._base}/goto"),
             "move":    self.create_client(Move,    f"{self._base}/move"),
@@ -63,20 +66,26 @@ class CommandCli(Node):
         self._pos = list(msg.position_ned)
 
     def _call(self, name: str, request) -> bool:
-        client = self._clients[name]
+        client = self._srv[name]
         if not client.wait_for_service(timeout_sec=2.0):
             self.get_logger().error(
                 f"service {client.srv_name} not available — is drone_control_server running?")
             return False
+        # Non-blocking: the main thread already runs rclpy.spin() on this node,
+        # so we must NOT spin here (double-spin -> futures never complete).
+        # Fire the call and let the executor deliver the response to _done().
         future = client.call_async(request)
-        rclpy.spin_until_future_complete(self, future, timeout_sec=5.0)
-        if future.result() is None:
-            self.get_logger().error(f"{name} call timed out")
-            return False
-        resp = future.result()
+        future.add_done_callback(lambda f, n=name: self._done(f, n))
+        return True
+
+    def _done(self, future, name: str):
+        try:
+            resp = future.result()
+        except Exception as exc:  # noqa: BLE001 — surface any call failure
+            self.get_logger().error(f"{name} call failed: {exc}")
+            return
         level = self.get_logger().info if resp.success else self.get_logger().warn
         level(f"{name}: {resp.message}")
-        return resp.success
 
     # --- command handlers ---------------------------------------------------
     def cmd_takeoff(self, alt: float):
@@ -165,9 +174,22 @@ def main(args=None):
         rclpy.spin(cli)
     except KeyboardInterrupt:
         pass
+    except ExternalShutdownException:
+        # Normal: context shut down while spinning (Ctrl-C / stdin EOF / ros2 run
+        # teardown). Not an error.
+        pass
     finally:
-        cli.destroy_node()
-        rclpy.shutdown()
+        try:
+            cli.destroy_node()
+        except Exception:  # noqa: BLE001 — node may already be torn down
+            pass
+        # Guard against double-shutdown (spin can shut the context down first,
+        # e.g. on external signal / stdin EOF), which raises RCLError.
+        try:
+            if rclpy.ok():
+                rclpy.shutdown()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 if __name__ == "__main__":
