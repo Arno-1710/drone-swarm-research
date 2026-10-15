@@ -118,24 +118,37 @@ QGC auto-connect path confirmed.
 
 ## 6. Collision map (what must be unique per drone)
 
-To run **two PX4 drones** (Milestone 3) you must make these unique:
+To run **two PX4 drones** (Milestone 3). Verified actual values:
 
-| Resource | Drone 0 | Drone 1 | Mechanism |
+| Resource | Drone 0 (inst 0) | Drone 1 (inst 1) | Mechanism |
 |---|---|---|---|
 | Simulator TCP | 4560 | 4561 | `px4_instance` (auto) |
 | GCS MAVLink | 18570 | 18571 | `px4_instance` (auto) |
 | Offboard ports | 14580/14540 | 14581/14541 | `px4_instance` (auto) |
-| XRCE-DDS agent | 8888 | 8889 | `PX4_UXRCE_DDS_PORT` (must set) |
-| DDS namespace | `/fmu` | `/uav_1/fmu` | `PX4_UXRCE_DDS_NS` (auto for N>0) |
-| DDS domain | 0 | 0 (shared) **or** 0/1 | `ROS_DOMAIN_ID` (optional split) |
-| Gazebo world | same | same | shared world = both drones visible |
-| MAVLink sysid | 1 | 1 → must be 2 | `MAV_SYS_ID` param (must set) |
+| **MAV_SYS_ID** | 1 | 2 | `rcS:134` auto = `instance+1` |
+| **XRCE-DDS agent** | udp 8888 (shared) | udp 8888 (shared) | ONE agent serves all |
+| DDS namespace | `/fmu` | `/uav_1/fmu` | `rcS:299` auto = `uav_$instance` |
+| Gazebo model | `x500_0` | `x500_1` | `${model}_${instance}` (auto) |
+| Gazebo pose | `0,0` | `0,2` | `PX4_GZ_MODEL_POSE` (set per instance) |
+| ROS 2 services | `/drone1/...` | `/drone2/...` | drone_server `__ns` (set) |
 
-> **Gotchas for M3:**
-> - `px4_instance` auto-offsets MAVLink/sim ports — good.
-> - XRCE agent port and `MAV_SYS_ID` are **not** auto-set per instance — must be
->   set explicitly, or the two drones collide on the agent / share a sysid.
-> - Sharing DDS domain 0 with distinct namespaces is the simplest isolation.
+> **Facts confirmed by the working two-drone run (`start_sim_multi.sh`):**
+> - `MAV_SYS_ID` **IS auto-offset** (`rcS:134` → `instance+1`). Earlier notes
+>   claiming it must be set manually were **wrong**.
+> - **ONE `MicroXRCEAgent` on udp 8888** bridges every instance (clients
+>   connect out; namespaces keep topics separate). No per-instance agent port.
+> - `px4_instance` auto-offsets MAVLink/sim ports, the DDS namespace, and the
+>   Gazebo model name. Only `PX4_GZ_MODEL_POSE` (spawn offset) is set by hand.
+
+> **Two non-obvious requirements (both cost real debugging time):**
+> 1. **`GZ_IP=127.0.0.1` is mandatory** when launching px4 directly (not via
+>    `make`). PX4's own `gz_x500` target sets it (gz_bridge `CMakeLists.txt:124`).
+>    Without it, gz-transport discovery fails in a host-network container and
+>    px4 logs "Waiting for Gazebo world..." until it exits.
+> 2. **Subscribe to `/fmu/out/*` with BEST_EFFORT QoS.** PX4 publishes telemetry
+>    as BEST_EFFORT; a default RELIABLE subscription is incompatible and
+>    silently receives **zero** messages (look for "offering incompatible QoS").
+>    See `PX4_TELEMETRY_QOS` in `px4_interface.py`.
 
 ---
 
@@ -170,3 +183,4 @@ PY
 | Date | Milestone | Change |
 |---|---|---|
 | 2026-10-15 | M1 | Initial capture. PX4 arming fix (NAV_DLL_ACT=0), v3 DDS client, ArduPilot sim option, QGC installed. |
+| 2026-10-15 | M3 | Two-drone model verified. Corrected: MAV_SYS_ID IS auto-offset (rcS:134); one shared XRCE agent on 8888; added GZ_IP=127.0.0.1 + BEST_EFFORT QoS requirements. |
