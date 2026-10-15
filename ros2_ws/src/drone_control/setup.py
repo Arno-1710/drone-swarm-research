@@ -25,6 +25,7 @@ setup(
         'console_scripts': [
             'position_node = drone_control.position_node:main',
             'command_node = drone_control.command_node:main',
+            'drone_server = drone_control.drone_server:main',
         ],
     },
 )

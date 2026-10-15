@@ -1,0 +1,8 @@
+# Fly to an absolute local NED position (metres).
+# z is DOWN: to climb, command a NEGATIVE z.
+float32 x
+float32 y
+float32 z
+---
+bool success
+string message

@@ -1,0 +1,4 @@
+# Hold the current position (hover).
+---
+bool success
+string message

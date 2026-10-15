@@ -1,0 +1,4 @@
+# Descend and land at the current horizontal position.
+---
+bool success
+string message

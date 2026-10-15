@@ -1,0 +1,169 @@
+"""PX4 offboard backend implementing DroneInterface (Milestone 2).
+
+This is the ONLY module that imports px4_msgs.  It translates the
+autopilot-agnostic DroneInterface calls into PX4 Offboard mode messages:
+
+  * OffboardControlMode  -> streamed >2 Hz (PX4 rejects offboard otherwise)
+  * TrajectorySetpoint    -> the target position
+  * VehicleCommand        -> ARM / DISARM / SET_MODE
+
+The high-level command layer never sees these types — it only calls
+DroneInterface methods — so an ArduPilot backend can drop in later
+without touching any command logic.
+
+Frame: local NED (up = -z), matching PX4 natively.  No sign flip needed
+at this layer; altitude_to_ned_z() is applied by callers above.
+"""
+
+import rclpy
+from rclpy.node import Node
+from px4_msgs.msg import (
+    OffboardControlMode,
+    TrajectorySetpoint,
+    VehicleCommand,
+    VehicleOdometry,
+    VehicleStatus,
+)
+
+from drone_control.drone_interface import DroneInterface, DroneState
+
+# --- PX4 VehicleCommand IDs -------------------------------------------------
+VEHICLE_CMD_COMPONENT_ARM_DISARM = 400
+VEHICLE_CMD_DO_SET_MODE = 176
+PX4_CUSTOM_MAIN_MODE_OFFBOARD = 6
+
+
+class PX4Interface(DroneInterface):
+    """Executes DroneInterface commands via PX4 Offboard mode over XRCE-DDS."""
+
+    def __init__(self, node: Node, namespace: str = "", drone_id: int = 1):
+        """`namespace` is prepended to /fmu topics ("" for single drone,
+        "uav_1" etc. for Milestone 3 multi-drone)."""
+        self._node = node
+        self._drone_id = drone_id
+        # Build topic names: "/fmu/out/..." or "/uav_1/fmu/out/..."
+        prefix = f"/{namespace}/fmu" if namespace else "/fmu"
+        self._prefix = prefix
+
+        self._state = DroneState(drone_id=drone_id)
+
+        # Subscribe to telemetry PX4 publishes.
+        self._node.create_subscription(
+            VehicleOdometry, f"{prefix}/out/vehicle_odometry",
+            self._on_odometry, 10)
+        self._node.create_subscription(
+            VehicleStatus, f"{prefix}/out/vehicle_status",
+            self._on_status, 10)
+
+        # Publishers PX4 consumes.
+        self._pub_offboard = self._node.create_publisher(
+            OffboardControlMode, f"{prefix}/in/offboard_control_mode", 10)
+        self._pub_setpoint = self._node.create_publisher(
+            TrajectorySetpoint, f"{prefix}/in/trajectory_setpoint", 10)
+        self._pub_command = self._node.create_publisher(
+            VehicleCommand, f"{prefix}/in/vehicle_command", 10)
+
+        # PX4 requires the offboard stream at >2 Hz; use 20 Hz.
+        self._node.create_timer(0.05, self._stream_offboard)
+
+        self._node.get_logger().info(
+            f"PX4Interface ready (ns='{namespace}', topics under {prefix})")
+
+    # --- telemetry callbacks ----------------------------------------------
+    def _on_odometry(self, msg: VehicleOdometry):
+        # px4_msgs VehicleOdometry.position is [x, y, z] in NED.
+        self._state.position_ned = [float(msg.position[0]),
+                                    float(msg.position[1]),
+                                    float(msg.position[2])]
+
+    def _on_status(self, msg: VehicleStatus):
+        # VehicleStatus arming_state: 1 = STANDBY(disarmed), 2 = ARMED
+        self._state.armed = (msg.arming_state == 2)
+        # navigation_state 20 = OFFBOARD (PX4 NAVIGATION_STATE_OFFBOARD)
+        self._state.offboard = (msg.nav_state == 20)
+
+    # --- offboard stream (must run continuously) --------------------------
+    def _stream_offboard(self):
+        mode = OffboardControlMode()
+        mode.position = True
+        mode.velocity = False
+        mode.acceleration = False
+        mode.attitude = False
+        mode.body_rate = False
+        mode.thrust_and_torque = False
+        mode.direct_actuator = False
+        mode.timestamp = int(self._node.get_clock().now().nanoseconds / 1000)
+        self._pub_offboard.publish(mode)
+
+        sp = TrajectorySetpoint()
+        t = self._state.target_ned
+        sp.position = [float(t[0]), float(t[1]), float(t[2])]
+        sp.velocity = [float("nan")] * 3
+        sp.acceleration = [float("nan")] * 3
+        sp.yawspeed = float("nan")
+        sp.timestamp = mode.timestamp
+        self._pub_setpoint.publish(sp)
+
+    def _send_command(self, command: int, param1: float = 0.0,
+                      param2: float = 0.0):
+        cmd = VehicleCommand()
+        cmd.timestamp = int(self._node.get_clock().now().nanoseconds / 1000)
+        cmd.command = command
+        cmd.param1 = float(param1)
+        cmd.param2 = float(param2)
+        cmd.target_system = self._drone_id
+        cmd.target_component = 1
+        cmd.source_system = 1
+        cmd.source_component = 1
+        cmd.from_external = True
+        self._pub_command.publish(cmd)
+
+    # --- DroneInterface implementation ------------------------------------
+    def arm(self, arm: bool = True) -> bool:
+        # param1 = 1 arm, 21010 disarm (PX4 disarm magic value)
+        self._send_command(VEHICLE_CMD_COMPONENT_ARM_DISARM,
+                           param1=1.0 if arm else 21010.0)
+        self._node.get_logger().info("Arming..." if arm else "Disarming...")
+        return True
+
+    def takeoff(self, altitude_m: float = 2.0) -> bool:
+        # Target: hold current x,y; climb to altitude (NED z negative up).
+        x, y, _ = self._state.position_ned
+        self._state.target_ned = [x, y, self.altitude_to_ned_z(altitude_m)]
+        self.arm(True)
+        self._send_command(VEHICLE_CMD_DO_SET_MODE, 1.0,
+                           float(PX4_CUSTOM_MAIN_MODE_OFFBOARD))
+        self._node.get_logger().info(f"Takeoff -> {altitude_m:.2f} m")
+        return True
+
+    def goto_ned(self, x: float, y: float, z: float) -> bool:
+        self._state.target_ned = [float(x), float(y), float(z)]
+        self._node.get_logger().info(
+            f"GoTo NED ({x:.2f}, {y:.2f}, {z:.2f})")
+        return True
+
+    def move_ned(self, dx: float, dy: float, dz: float) -> bool:
+        t = self._state.target_ned
+        self._state.target_ned = [t[0] + dx, t[1] + dy, t[2] + dz]
+        self._node.get_logger().info(
+            f"Move d({dx:.2f}, {dy:.2f}, {dz:.2f}) -> "
+            f"target ({self._state.target_ned[0]:.2f}, "
+            f"{self._state.target_ned[1]:.2f}, {self._state.target_ned[2]:.2f})")
+        return True
+
+    def hold(self) -> bool:
+        # Freeze at current measured position.
+        self._state.target_ned = list(self._state.position_ned)
+        self._node.get_logger().info("Hold")
+        return True
+
+    def land(self) -> bool:
+        # Command descent to z=0 (ground).  A fuller impl would switch to
+        # AUTO.LAND mode; position-descent keeps offboard streaming active.
+        x, y, _ = self._state.position_ned
+        self._state.target_ned = [x, y, 0.0]
+        self._node.get_logger().info("Land -> descend to z=0")
+        return True
+
+    def state(self) -> DroneState:
+        return self._state

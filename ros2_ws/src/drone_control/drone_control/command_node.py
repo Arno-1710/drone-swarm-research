@@ -1,21 +1,24 @@
-"""Command node: fly the drone with simple keyboard commands (PX4 Offboard).
+"""Interactive keyboard CLI for the drone (Milestone 2).
 
-PX4 Offboard mode requires:
-  1. A stream of OffboardControlMode  (>2 Hz, else PX4 rejects offboard)
-  2. A stream of TrajectorySetpoint   (the target position)
-  3. VehicleCommand messages to ARM and to switch into Offboard mode
+This is now a THIN CLIENT over the standardized ROS 2 services exposed by
+drone_control_server.  It contains NO autopilot-specific code and does NOT
+import px4_msgs — it only calls services, so it works with any backend
+(PX4 today, ArduPilot later) and with any number of drones (pass a
+namespace for Milestone 3 swarm).
 
-Type commands (NED metres):
-    x 1      -> move 1 m North  (relative)
-    y 5      -> move 5 m East   (relative)
-    z -2     -> climb 2 m       (up is negative z in NED!)
-    arm
-    offboard
-    takeoff   (arm + offboard + climb to 2 m)
-    land
-    hold
+Run drone_control_server first, then this CLI.  Type commands:
 
-Note: PX4 uses the NED frame — z is DOWN, so to climb you command z negative.
+    takeoff [alt]   arm + climb to altitude (default 2 m, positive up)
+    x <m>           move +x North (relative)
+    y <m>           move +y East  (relative)
+    z <m>           move along DOWN axis (negative = climb, NED)
+    up <m>          climb <m> metres (positive = up, convenience)
+    land            descend and land
+    hold            hover in place
+    arm / disarm    arm or disarm
+    pos             print current position (NED)
+
+Frame is NED: up is -z.  `up 2` == `z -2`.
 """
 
 import sys
@@ -23,151 +26,149 @@ import threading
 
 import rclpy
 from rclpy.node import Node
-from px4_msgs.msg import (
-    OffboardControlMode,
-    TrajectorySetpoint,
-    VehicleCommand,
-    VehicleOdometry,
-)
+
+from drone_control_interfaces.srv import Arm, Takeoff, GoTo, Move, Land, Hold
+from drone_control_interfaces.msg import DroneState
 
 
-class CommandNode(Node):
-    def __init__(self):
-        super().__init__('command_node')
+class CommandCli(Node):
+    """Keyboard client that drives drone_control_server over services."""
 
-        # Latest known position (NED) — starts at origin.
-        self.pos = [0.0, 0.0, 0.0]
-        self.create_subscription(
-            VehicleOdometry, '/fmu/out/vehicle_odometry', self._odom_cb, 10
-        )
+    def __init__(self, namespace: str = ""):
+        # Node name + service prefix reflect the target drone namespace.
+        super().__init__("drone_command_cli")
+        self._ns = namespace.strip("/")
+        # Base for services: "/drone_control_server" or "/uav_1/drone_control_server"
+        self._base = (f"/{self._ns}/drone_control_server"
+                      if self._ns else "/drone_control_server")
 
-        # PX4 offboard publishers.
-        self.pub_offboard_mode = self.create_publisher(
-            OffboardControlMode, '/fmu/in/offboard_control_mode', 10
-        )
-        self.pub_trajectory = self.create_publisher(
-            TrajectorySetpoint, '/fmu/in/trajectory_setpoint', 10
-        )
-        self.pub_command = self.create_publisher(
-            VehicleCommand, '/fmu/in/vehicle_command', 10
-        )
+        self._clients = {
+            "takeoff": self.create_client(Takeoff, f"{self._base}/takeoff"),
+            "goto":    self.create_client(GoTo,    f"{self._base}/goto"),
+            "move":    self.create_client(Move,    f"{self._base}/move"),
+            "land":    self.create_client(Land,    f"{self._base}/land"),
+            "hold":    self.create_client(Hold,    f"{self._base}/hold"),
+            "arm":     self.create_client(Arm,     f"{self._base}/arm"),
+        }
 
-        # PX4 requires offboard streams at >2 Hz; we use 20 Hz.
-        self.timer = self.create_timer(0.05, self._publish_setpoint)
+        self._pos = [0.0, 0.0, 0.0]
+        self.create_subscription(DroneState, f"{self._base}/state",
+                                 self._on_state, 10)
 
         self.get_logger().info(
-            'command_node ready. Commands: arm / offboard / takeoff / land / '
-            'hold / x <m> / y <m> / z <m>   (NED: up = -z)'
-        )
+            f"CLI targeting {self._base} — commands: "
+            "takeoff [alt] / x / y / z / up / land / hold / arm / disarm / pos")
 
-    def _odom_cb(self, msg: VehicleOdometry):
-        self.pos = list(msg.position)
+    def _on_state(self, msg: DroneState):
+        self._pos = list(msg.position_ned)
 
-    def _publish_setpoint(self):
-        # 1) OffboardControlMode — we command position only.
-        mode = OffboardControlMode()
-        mode.position = True
-        mode.velocity = False
-        mode.acceleration = False
-        mode.attitude = False
-        mode.body_rate = False
-        mode.thrust_and_torque = False
-        mode.direct_actuator = False
-        mode.timestamp = int(self.get_clock().now().nanoseconds / 1000)
-        self.pub_offboard_mode.publish(mode)
+    def _call(self, name: str, request) -> bool:
+        client = self._clients[name]
+        if not client.wait_for_service(timeout_sec=2.0):
+            self.get_logger().error(
+                f"service {client.srv_name} not available — is drone_control_server running?")
+            return False
+        future = client.call_async(request)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=5.0)
+        if future.result() is None:
+            self.get_logger().error(f"{name} call timed out")
+            return False
+        resp = future.result()
+        level = self.get_logger().info if resp.success else self.get_logger().warn
+        level(f"{name}: {resp.message}")
+        return resp.success
 
-        # 2) TrajectorySetpoint — current target position.
-        sp = TrajectorySetpoint()
-        sp.position = [float(self.pos[0]), float(self.pos[1]), float(self.pos[2])]
-        sp.velocity = [float('nan')] * 3          # leave uncontrolled
-        sp.acceleration = [float('nan')] * 3
-        sp.yawspeed = float('nan')
-        sp.timestamp = mode.timestamp
-        self.pub_trajectory.publish(sp)
+    # --- command handlers ---------------------------------------------------
+    def cmd_takeoff(self, alt: float):
+        req = Takeoff.Request()
+        req.altitude = float(alt)
+        self._call("takeoff", req)
 
-    def _send_command(self, command: int, param1=0.0, param2=0.0):
-        cmd = VehicleCommand()
-        cmd.timestamp = int(self.get_clock().now().nanoseconds / 1000)
-        cmd.command = command
-        cmd.param1 = float(param1)
-        cmd.param2 = float(param2)
-        cmd.target_system = 1
-        cmd.target_component = 1
-        cmd.source_system = 1
-        cmd.source_component = 1
-        cmd.from_external = True
-        self.pub_command.publish(cmd)
+    def cmd_goto(self, x, y, z):
+        req = GoTo.Request()
+        req.x, req.y, req.z = float(x), float(y), float(z)
+        self._call("goto", req)
 
-    def arm(self):
-        # VEHICLE_CMD_COMPONENT_ARM_DISARM = 400, param1=1 to arm
-        self._send_command(400, param1=1.0)
-        self.get_logger().info('Arming...')
+    def cmd_move(self, dx, dy, dz):
+        req = Move.Request()
+        req.dx, req.dy, req.dz = float(dx), float(dy), float(dz)
+        self._call("move", req)
 
-    def offboard(self):
-        # VEHICLE_CMD_DO_SET_MODE = 176; PX4 Offboard = custom_main_mode 6
-        self._send_command(176, param1=1.0, param2=6.0)
-        self.get_logger().info('Requesting Offboard mode...')
+    def cmd_land(self):
+        self._call("land", Land.Request())
 
-    def takeoff(self):
-        self.arm()
-        self.offboard()
-        self.pos[2] = -2.0   # climb to 2 m (up is -z in NED)
-        self.get_logger().info('Takeoff -> altitude 2 m')
+    def cmd_hold(self):
+        self._call("hold", Hold.Request())
 
-    def land(self):
-        self.pos[2] = 0.0
-        self.get_logger().info('Land -> altitude 0 m')
+    def cmd_arm(self, arm: bool):
+        req = Arm.Request()
+        req.arm = bool(arm)
+        self._call("arm", req)
 
-    def process_command(self, line: str):
+    def cmd_pos(self):
+        self.get_logger().info(
+            f"position NED = ({self._pos[0]:.2f}, {self._pos[1]:.2f}, {self._pos[2]:.2f})")
+
+    # --- dispatcher ---------------------------------------------------------
+    def process_line(self, line: str):
         parts = line.strip().split()
         if not parts:
             return
         cmd = parts[0].lower()
         try:
-            if cmd in ('x', 'y', 'z') and len(parts) == 2:
-                axis = {'x': 0, 'y': 1, 'z': 2}[cmd]
-                delta = float(parts[1])
-                self.pos[axis] += delta
-                self.get_logger().info(
-                    f'{cmd} += {delta:.2f} -> target '
-                    f'({self.pos[0]:.2f}, {self.pos[1]:.2f}, {self.pos[2]:.2f})'
-                )
-            elif cmd == 'arm':
-                self.arm()
-            elif cmd == 'offboard':
-                self.offboard()
-            elif cmd == 'takeoff':
-                self.takeoff()
-            elif cmd == 'land':
-                self.land()
-            elif cmd == 'hold':
-                self.get_logger().info(
-                    f'Hold at ({self.pos[0]:.2f}, {self.pos[1]:.2f}, {self.pos[2]:.2f})'
-                )
+            if cmd == "takeoff":
+                alt = float(parts[1]) if len(parts) > 1 else 2.0
+                self.cmd_takeoff(alt)
+            elif cmd == "x" and len(parts) == 2:
+                self.cmd_move(float(parts[1]), 0.0, 0.0)
+            elif cmd == "y" and len(parts) == 2:
+                self.cmd_move(0.0, float(parts[1]), 0.0)
+            elif cmd == "z" and len(parts) == 2:
+                self.cmd_move(0.0, 0.0, float(parts[1]))
+            elif cmd == "up" and len(parts) == 2:
+                # convenience: positive up -> NED negative z
+                self.cmd_move(0.0, 0.0, -float(parts[1]))
+            elif cmd == "goto" and len(parts) == 4:
+                self.cmd_goto(parts[1], parts[2], parts[3])
+            elif cmd == "land":
+                self.cmd_land()
+            elif cmd == "hold":
+                self.cmd_hold()
+            elif cmd == "arm":
+                self.cmd_arm(True)
+            elif cmd == "disarm":
+                self.cmd_arm(False)
+            elif cmd == "pos":
+                self.cmd_pos()
             else:
-                self.get_logger().warn(f'Unknown command: {line!r}')
+                self.get_logger().warn(f"Unknown command: {line!r}")
         except ValueError:
-            self.get_logger().warn(f'Bad number in command: {line!r}')
+            self.get_logger().warn(f"Bad number in command: {line!r}")
 
 
 def main(args=None):
+    # Allow targeting a drone:  --ros-args -p namespace:=uav_1  (or CLI arg)
+    namespace = ""
+    if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
+        namespace = sys.argv[1]
+
     rclpy.init(args=args)
-    node = CommandNode()
+    cli = CommandCli(namespace=namespace)
 
     def reader():
         for line in sys.stdin:
-            node.process_command(line)
+            cli.process_line(line)
 
     threading.Thread(target=reader, daemon=True).start()
 
     try:
-        rclpy.spin(node)
+        rclpy.spin(cli)
     except KeyboardInterrupt:
         pass
     finally:
-        node.destroy_node()
+        cli.destroy_node()
         rclpy.shutdown()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

@@ -11,6 +11,9 @@
   <depend>geometry_msgs</depend>
   <depend>nav_msgs</depend>
   <depend>px4_msgs</depend>
+  <!-- Milestone 2: standard command/telemetry interfaces (autopilot-agnostic) -->
+  <depend>drone_control_interfaces</depend>
+  <depend>std_msgs</depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>

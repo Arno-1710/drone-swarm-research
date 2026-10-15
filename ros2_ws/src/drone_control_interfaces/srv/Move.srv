@@ -1,0 +1,8 @@
+# Move relative to the CURRENT position by (dx, dy, dz) in NED metres.
+# To climb, use a NEGATIVE dz.
+float32 dx
+float32 dy
+float32 dz
+---
+bool success
+string message

@@ -1,0 +1,6 @@
+# Take off to a target altitude above the current position.
+# altitude is in metres, POSITIVE = up (converted to NED internally).
+float32 altitude    # default 2.0 if 0
+---
+bool success
+string message
