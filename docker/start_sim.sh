@@ -5,7 +5,8 @@
 # Runs, in order:
 #   1. PX4 SITL + Gazebo (x500 quadcopter)   -> spawns drone in the 3D world
 #   2. Micro XRCE-DDS Agent                  -> bridges PX4 <-> ROS 2
-#   3. Your drone_control nodes              -> read position / send commands
+#   3. drone_control nodes                   -> drone_server (ROS 2 services)
+#                                               + position_node + CLI client
 #
 # Usage (inside the container):
 #   ./start_sim.sh              # full stack
@@ -77,9 +78,19 @@ if [[ "${1:-}" != "--no-nodes" ]]; then
     ros2 run drone_control position_node &
     NODES_PID=$!
 
-    # command_node -> FOREGROUND, so your keyboard reaches it and you can
-    # actually type:  takeoff / offboard / arm / x 1 / y 5 / z -2 / land
-    echo "    Interactive command_node below — type commands, Ctrl-C to stop."
+    # drone_server -> background (Milestone 2 service facade; the ONLY process
+    # that talks to PX4 offboard topics). Must be up before the CLI.
+    ros2 run drone_control drone_server &
+    SERVER_PID=$!
+    until ros2 service list 2>/dev/null | grep -q '/drone_control_server/takeoff'; do
+        sleep 0.5
+    done
+    echo "    drone_server up (services on /drone_control_server/*)."
+
+    # command_node (thin CLI) -> FOREGROUND, so your keyboard reaches it.
+    # Milestone 2: it calls drone_server's services (no px4_msgs in the CLI).
+    # Type:  takeoff [alt] / x 1 / y 5 / z -2 / up 2 / land / hold / arm / pos
+    echo "    Interactive CLI below — type commands, Ctrl-C to stop."
     echo ""
     ros2 run drone_control command_node
 else
@@ -92,8 +103,9 @@ echo ""
 echo "=========================================================="
 echo "  Sim stack is up."
 echo "  - Gazebo 3D view should be open on your desktop."
-echo "  - Position + command nodes are running."
-echo "  - Type into command_node to fly:  takeoff / x 1 / y 5 / z 2"
+echo "  - drone_server (services) + position_node + CLI are running."
+echo "  - Fly from the CLI:  takeoff / x 1 / y 5 / up 2 / land"
+echo "    or call services:  ros2 service call /drone_control_server/takeoff ..."
 echo "  Press Ctrl-C to tear everything down."
 echo "=========================================================="
 
