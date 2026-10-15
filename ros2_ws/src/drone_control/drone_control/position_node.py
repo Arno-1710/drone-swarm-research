@@ -9,7 +9,17 @@ Note: PX4 reports position in the NED frame (North-East-Down):
 
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy
 from px4_msgs.msg import VehicleOdometry
+
+# PX4 publishes /fmu/out/* as BEST_EFFORT; a default (RELIABLE) subscription
+# is incompatible and silently receives nothing. Match PX4's profile.
+PX4_TELEMETRY_QOS = QoSProfile(
+    reliability=ReliabilityPolicy.BEST_EFFORT,
+    history=HistoryPolicy.KEEP_LAST,
+    depth=1,
+    durability=DurabilityPolicy.VOLATILE,
+)
 
 
 class PositionNode(Node):
@@ -20,7 +30,7 @@ class PositionNode(Node):
             VehicleOdometry,
             '/fmu/out/vehicle_odometry',
             self.odom_callback,
-            10,
+            PX4_TELEMETRY_QOS,
         )
         self.get_logger().info('position_node started, listening for VehicleOdometry...')
 

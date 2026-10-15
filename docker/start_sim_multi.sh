@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Start a TWO-DRONE PX4 simulation in ONE shared Gazebo world (Milestone 3).
+#
+# Uses PX4's official multi-instance mechanism (see
+# Tools/simulation/sitl_multiple_run.sh and docs/sim_gazebo_gz/multi_vehicle):
+#   * Instance 0 (no PX4_GZ_STANDALONE) starts the Gazebo world + spawns x500_0
+#   * Instance 1 (PX4_GZ_STANDALONE=1, its own PX4_GZ_MODEL_POSE) joins the
+#     same world and spawns x500_1
+#   * ONE MicroXRCEAgent on udp 8888 bridges BOTH instances (namespaces differ)
+#   * Two drone_server nodes, each in its own ROS namespace, each pointed at
+#     its PX4 instance's DDS namespace + MAV_SYS_ID
+#
+# Per-instance resource model (verified in rcS / px4-rc.mavlink):
+#   inst 0: MAV_SYS_ID=1, DDS ns=/fmu,            GCS 18570, sim 4560
+#   inst 1: MAV_SYS_ID=2, DDS ns=/uav_1/fmu,      GCS 18571, sim 4561
+#
+# Usage (inside the container):
+#   ./start_sim_multi.sh               # 2 drones + servers (Ctrl-C tears down)
+#   ./start_sim_multi.sh --no-nodes    # sim + bridge only
+# ---------------------------------------------------------------------------
+set -eo pipefail
+# NOT using -u (nounset): ROS 2 setup.bash references unset vars.
+
+PX4_DIR=/workspace/PX4-Autopilot
+DRONE_WS=/workspace/drone-sim/ros2_ws
+ROS_SETUP=/opt/ros/jazzy/setup.bash
+BUILD=$PX4_DIR/build/px4_sitl_default
+PX4_BIN=$BUILD/bin/px4
+
+source "$ROS_SETUP"
+
+# --- Same idempotent patches as start_sim.sh ---------------------------------
+# NAV_DLL_ACT: allow arming without a GCS (headless sim).
+AIRFRAME="$PX4_DIR/ROMFS/px4fmu_common/init.d-posix/airframes/4001_gz_x500"
+if [[ -f "$AIRFRAME" ]] && grep -q 'param set-default NAV_DLL_ACT 2' "$AIRFRAME"; then
+    sed -i 's/param set-default NAV_DLL_ACT 2/param set-default NAV_DLL_ACT 0/' "$AIRFRAME"
+    echo "==> Patched airframe: NAV_DLL_ACT 2 -> 0"
+fi
+# Force the XRCE-DDS client to DDS v3 (matches the v3.0.2 agent).
+PX4BOARD="$PX4_DIR/boards/px4/sitl/default.px4board"
+if [[ -f "$PX4BOARD" ]] && ! grep -qx 'CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3=y' "$PX4BOARD"; then
+    sed -i '/CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3/d' "$PX4BOARD"
+    echo 'CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3=y' >> "$PX4BOARD"
+    echo "==> Enabled PX4 v3 DDS client"
+fi
+
+if [[ ! -x "$PX4_BIN" ]]; then
+    echo "ERROR: $PX4_BIN not found. Build first: (cd $PX4_DIR && make px4_sitl gz_x500)"
+    exit 1
+fi
+
+cleanup() {
+    echo ""
+    echo "Shutting down all drones..."
+    kill 0 2>/dev/null
+    wait 2>/dev/null
+}
+trap cleanup INT TERM
+
+# --- Launch N PX4 instances into one world -----------------------------------
+# Instance 0 starts the world; instance >=1 joins with PX4_GZ_STANDALONE=1 and
+# a unique spawn pose (metres) so the drones don't overlap.
+declare -a POSES=("0,0" "0,2")   # index = instance
+
+launch_instance() {
+    local i=$1
+    local wdir="$BUILD/instance_$i"
+    mkdir -p "$wdir"
+
+    local -a env=(
+        "PX4_SIM_MODEL=gz_x500"
+        "PX4_SYS_AUTOSTART=4001"      # 4001 = gz_x500 airframe
+        # CRITICAL: pin gz-transport discovery to loopback. PX4's own gz_x500
+        # make target sets this (see src/modules/simulation/gz_bridge/
+        # CMakeLists.txt:124). Without it, in a host-network container the
+        # world never gets discovered -> "Waiting for Gazebo world..." timeout.
+        "GZ_IP=127.0.0.1"
+        "PX4_GZ_MODEL_POSE=${POSES[$i]:-0,$((i*2))}"
+    )
+    # Instance 0 starts the world; the rest attach to it.
+    if [[ $i -gt 0 ]]; then
+        env+=("PX4_GZ_STANDALONE=1")
+    fi
+
+    echo "==> PX4 instance $i  (pose ${POSES[$i]:-0,$((i*2))}, MAV_SYS_ID $((i+1)))"
+    # Run from the per-instance dir so ../../gz_env.sh resolves (see
+    # sitl_multiple_run.sh). -d points px4 at the built ROMFS (etc).
+    ( cd "$wdir" && env "${env[@]}" "$PX4_BIN" -i "$i" -d "$BUILD/etc" \
+        >"$wdir/out.log" 2>"$wdir/err.log" ) &
+}
+
+echo "==> [1/4] Launching 2 PX4 instances into one Gazebo world..."
+launch_instance 0
+# Give instance 0 time to start the world before instance 1 attaches.
+sleep 12
+launch_instance 1
+
+echo "==> [2/4] Starting ONE Micro XRCE-DDS Agent (udp 8888) for both drones..."
+sleep 3
+if command -v MicroXRCEAgent >/dev/null 2>&1; then
+    MicroXRCEAgent udp4 -p 8888 &
+elif command -v micro-xrce-dds-agent >/dev/null 2>&1; then
+    micro-xrce-dds-agent udp4 -p 8888 &
+else
+    echo "    ERROR: XRCE agent binary not found"; exit 1
+fi
+
+# --- Two drone_server nodes (one ROS namespace each) -------------------------
+if [[ "${1:-}" != "--no-nodes" ]]; then
+    echo "==> [3/4] Building + launching two drone_control servers..."
+    (cd "$DRONE_WS" && colcon build) || echo "    (colcon build failed)"
+    # shellcheck disable=SC1091
+    source "$DRONE_WS/install/setup.bash"
+    sleep 2
+
+    # Drone 1 -> PX4 instance 0 (DDS ns /fmu,            MAV_SYS_ID 1)
+    # NOTE: namespace param omitted for drone1 — its default is already "".
+    # Passing `-p namespace:=""` would collapse to `namespace:=` in bash and
+    # fail ROS 2's parameter parsing.
+    ros2 run drone_control drone_server --ros-args -r __ns:=/drone1 \
+        -p drone_id:=1 -p target_system:=1 &
+    # Drone 2 -> PX4 instance 1 (DDS ns /uav_1/fmu,      MAV_SYS_ID 2)
+    ros2 run drone_control drone_server --ros-args -r __ns:=/drone2 \
+        -p namespace:=uav_1 -p drone_id:=2 -p target_system:=2 &
+
+    # Wait for BOTH servers' takeoff services to advertise.
+    until ros2 service list 2>/dev/null | grep -q '/drone1/drone_control_server/takeoff' \
+       && ros2 service list 2>/dev/null | grep -q '/drone2/drone_control_server/takeoff'; do
+        sleep 0.5
+    done
+    echo "    Both drone_servers up:"
+    echo "      drone1 -> /drone1/drone_control_server/*  (PX4 inst 0)"
+    echo "      drone2 -> /drone2/drone_control_server/*  (PX4 inst 1)"
+
+    echo ""
+    echo "==> [4/4] Interactive CLI. Pick a drone by passing its namespace:"
+    echo "      ros2 run drone_control command_node drone1"
+    echo "      ros2 run drone_control command_node drone2"
+    echo "    Ctrl-C to tear everything down."
+    echo ""
+    # Foreground CLI targeting drone1 by default; Ctrl-C stops the stack.
+    ros2 run drone_control command_node drone1
+else
+    echo "==> [3/4] Skipping nodes (--no-nodes)."
+    wait
+fi

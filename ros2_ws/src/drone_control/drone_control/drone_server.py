@@ -42,15 +42,21 @@ class DroneControlServer(Node):
         self.declare_parameter("backend", "px4")
         self.declare_parameter("namespace", "")
         self.declare_parameter("drone_id", 1)
+        # MAV_SYS_ID PX4 filters commands on (Milestone 3: = PX4 instance+1).
+        # Default -1 == "unset" -> PX4Interface falls back to drone_id.
+        self.declare_parameter("target_system", -1)
 
         backend = self.get_parameter("backend").get_parameter_value().string_value
         namespace = self.get_parameter("namespace").get_parameter_value().string_value
         drone_id = self.get_parameter("drone_id").get_parameter_value().integer_value
+        ts = self.get_parameter("target_system").get_parameter_value().integer_value
+        target_system = None if ts < 0 else ts
 
         # --- backend selection (the ONE place that knows concrete types) -----
         if backend == "px4":
             self._drone: DroneInterface = PX4Interface(
-                self, namespace=namespace, drone_id=drone_id)
+                self, namespace=namespace, drone_id=drone_id,
+                target_system=target_system)
         else:
             raise ValueError(
                 f"Unknown backend '{backend}'. Available: px4 "

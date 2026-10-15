@@ -25,6 +25,8 @@ from px4_msgs.msg import (
     VehicleStatus,
 )
 
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy
+
 from drone_control.drone_interface import DroneInterface, DroneState
 
 # --- PX4 VehicleCommand IDs -------------------------------------------------
@@ -32,28 +34,48 @@ VEHICLE_CMD_COMPONENT_ARM_DISARM = 400
 VEHICLE_CMD_DO_SET_MODE = 176
 PX4_CUSTOM_MAIN_MODE_OFFBOARD = 6
 
+# PX4 publishes /fmu/out/* telemetry as BEST_EFFORT. A default (RELIABLE)
+# subscription is INCOMPATIBLE and silently receives nothing ("offering
+# incompatible QoS... RELIABILITY"). Match PX4's profile for all subscriptions.
+PX4_TELEMETRY_QOS = QoSProfile(
+    reliability=ReliabilityPolicy.BEST_EFFORT,
+    history=HistoryPolicy.KEEP_LAST,
+    depth=1,
+    durability=DurabilityPolicy.VOLATILE,
+)
+
 
 class PX4Interface(DroneInterface):
     """Executes DroneInterface commands via PX4 Offboard mode over XRCE-DDS."""
 
-    def __init__(self, node: Node, namespace: str = "", drone_id: int = 1):
+    def __init__(self, node: Node, namespace: str = "", drone_id: int = 1,
+                 target_system: int = None):
         """`namespace` is prepended to /fmu topics ("" for single drone,
-        "uav_1" etc. for Milestone 3 multi-drone)."""
+        "uav_1" etc. for Milestone 3 multi-drone).
+
+        `target_system` is the MAV_SYS_ID that PX4's Commander filters
+        VehicleCommand on (see Commander::handle_command). PX4 SITL sets
+        MAV_SYS_ID = instance+1, so for instance -i 1 you must pass 2.
+        Defaults to drone_id when omitted (correct for the single-drone
+        instance-0 case, where MAV_SYS_ID == 1).
+        """
         self._node = node
         self._drone_id = drone_id
         # Build topic names: "/fmu/out/..." or "/uav_1/fmu/out/..."
         prefix = f"/{namespace}/fmu" if namespace else "/fmu"
         self._prefix = prefix
+        self._target_system = drone_id if target_system is None else target_system
 
         self._state = DroneState(drone_id=drone_id)
 
-        # Subscribe to telemetry PX4 publishes.
+        # Subscribe to telemetry PX4 publishes (BEST_EFFORT QoS — must match
+        # PX4's publisher or no messages are delivered).
         self._node.create_subscription(
             VehicleOdometry, f"{prefix}/out/vehicle_odometry",
-            self._on_odometry, 10)
+            self._on_odometry, PX4_TELEMETRY_QOS)
         self._node.create_subscription(
             VehicleStatus, f"{prefix}/out/vehicle_status",
-            self._on_status, 10)
+            self._on_status, PX4_TELEMETRY_QOS)
 
         # Publishers PX4 consumes.
         self._pub_offboard = self._node.create_publisher(
@@ -67,7 +89,8 @@ class PX4Interface(DroneInterface):
         self._node.create_timer(0.05, self._stream_offboard)
 
         self._node.get_logger().info(
-            f"PX4Interface ready (ns='{namespace}', topics under {prefix})")
+            f"PX4Interface ready (ns='{namespace}', target_system={self._target_system}, "
+            f"topics under {prefix})")
 
     # --- telemetry callbacks ----------------------------------------------
     def _on_odometry(self, msg: VehicleOdometry):
@@ -111,7 +134,7 @@ class PX4Interface(DroneInterface):
         cmd.command = command
         cmd.param1 = float(param1)
         cmd.param2 = float(param2)
-        cmd.target_system = self._drone_id
+        cmd.target_system = self._target_system
         cmd.target_component = 1
         cmd.source_system = 1
         cmd.source_component = 1
