@@ -115,9 +115,9 @@ launch_instance 1
 echo "==> [2/4] Starting ONE Micro XRCE-DDS Agent (udp 8888) for both drones..."
 sleep 3
 if command -v MicroXRCEAgent >/dev/null 2>&1; then
-    MicroXRCEAgent udp4 -p 8888 &
+    MicroXRCEAgent udp4 -p 8888 >> /tmp/sim.log 2>&1 &
 elif command -v micro-xrce-dds-agent >/dev/null 2>&1; then
-    micro-xrce-dds-agent udp4 -p 8888 &
+    micro-xrce-dds-agent udp4 -p 8888 >> /tmp/sim.log 2>&1 &
 else
     echo "    ERROR: XRCE agent binary not found"; exit 1
 fi
@@ -135,10 +135,10 @@ if [[ "${1:-}" != "--no-nodes" ]]; then
     # Passing `-p namespace:=""` would collapse to `namespace:=` in bash and
     # fail ROS 2's parameter parsing.
     ros2 run drone_control drone_server --ros-args -r __ns:=/drone1 \
-        -p drone_id:=1 -p target_system:=1 &
+        -p drone_id:=1 -p target_system:=1 >> /tmp/sim.log 2>&1 &
     # Drone 2 -> PX4 instance 1 (DDS ns /uav_1/fmu,      MAV_SYS_ID 2)
     ros2 run drone_control drone_server --ros-args -r __ns:=/drone2 \
-        -p namespace:=uav_1 -p drone_id:=2 -p target_system:=2 &
+        -p namespace:=uav_1 -p drone_id:=2 -p target_system:=2 >> /tmp/sim.log 2>&1 &
 
     # Wait for BOTH servers' takeoff services to advertise.
     until ros2 service list 2>/dev/null | grep -q '/drone1/drone_control_server/takeoff' \

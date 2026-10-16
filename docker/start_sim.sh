@@ -48,16 +48,16 @@ fi
 
 echo "==> [1/3] Launching PX4 SITL + Gazebo (x500)..."
 # PX4's own gz_x500 target spawns the drone AND the Gazebo GUI.
-(cd "$PX4_DIR" && make px4_sitl gz_x500) &
+(cd "$PX4_DIR" && make px4_sitl gz_x500) >> /tmp/sim.log 2>&1 &
 PX4_PID=$!
 
 echo "==> [2/3] Starting Micro XRCE-DDS Agent (udp4 port 8888)..."
 sleep 5   # give PX4 a moment to come up
 # v3.0.2 installs the binary as MicroXRCEAgent (v2 called it micro-xrce-dds-agent)
 if command -v MicroXRCEAgent >/dev/null 2>&1; then
-    MicroXRCEAgent udp4 -p 8888 &
+    MicroXRCEAgent udp4 -p 8888 >> /tmp/sim.log 2>&1 &
 elif command -v micro-xrce-dds-agent >/dev/null 2>&1; then
-    micro-xrce-dds-agent udp4 -p 8888 &
+    micro-xrce-dds-agent udp4 -p 8888 >> /tmp/sim.log 2>&1 &
 else
     echo "    ERROR: XRCE agent binary not found"; exit 1
 fi
@@ -75,12 +75,12 @@ if [[ "${1:-}" != "--no-nodes" ]]; then
     sleep 2
 
     # position_node -> background (just listens to odometry)
-    ros2 run drone_control position_node &
+    ros2 run drone_control position_node >> /tmp/sim.log 2>&1 &
     NODES_PID=$!
 
     # drone_server -> background (Milestone 2 service facade; the ONLY process
     # that talks to PX4 offboard topics). Must be up before the CLI.
-    ros2 run drone_control drone_server &
+    ros2 run drone_control drone_server >> /tmp/sim.log 2>&1 &
     SERVER_PID=$!
     until ros2 service list 2>/dev/null | grep -q '/drone_control_server/takeoff'; do
         sleep 0.5

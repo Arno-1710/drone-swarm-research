@@ -81,7 +81,8 @@ case "${1:-}" in
         prep_gui; ensure_image; run_container
         echo "==> Launching single-drone sim + interactive CLI..."
         echo "    (type: takeoff / x 1 / y 5 / z -2 / land ; Ctrl-C to stop)"
-        exec_in "./start_sim.sh"
+        docker exec -it "$NAME" bash -lc \
+            'source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && ./start_sim.sh'
         ;;
     swarm)
         prep_gui; ensure_image; run_container
@@ -89,7 +90,8 @@ case "${1:-}" in
         echo "    Gazebo window opens shortly."
         echo "    When ready, trigger the mission from a SECOND terminal:"
         echo "      ./sim.sh trigger"
-        exec_in "./start_sim_multi.sh --swarm"
+        docker exec "$NAME" bash -lc \
+            'source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && ./start_sim_multi.sh --swarm'
         ;;
     trigger)
         # Publish the mission-start message to the running swarm coordinator.
