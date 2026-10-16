@@ -57,7 +57,10 @@ run_container() {
         --network host --privileged \
         -e DISPLAY="${DISPLAY:-:0}" \
         -e XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}" \
+        -e QT_QPA_PLATFORM=xcb \
         -e LIBGL_ALWAYS_SOFTWARE=1 -e GALLIUM_DRIVER=llvmpipe \
+        -e PX4_GZ_SIM_RENDER_ENGINE=ogre \
+        -e GZ_SIM_RENDER_ENGINE=ogre \
         -v /tmp/.X11-unix:/tmp/.X11-unix:rw \
         -v "${XDG_RUNTIME_DIR:-/run/user/1000}:/run/user/1000:rw" \
         -v "$REPO_DIR":/workspace/drone-sim \

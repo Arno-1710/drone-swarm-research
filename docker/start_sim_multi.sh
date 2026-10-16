@@ -36,6 +36,9 @@ PX4_BIN=$BUILD/bin/px4
 
 source "$ROS_SETUP"
 
+export PX4_GZ_SIM_RENDER_ENGINE=ogre
+export GZ_SIM_RENDER_ENGINE=ogre
+
 # --- Flags --------------------------------------------------------------------
 SWARM=0
 for arg in "$@"; do

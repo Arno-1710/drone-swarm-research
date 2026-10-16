@@ -22,6 +22,11 @@ ROS_SETUP=/opt/ros/jazzy/setup.bash
 
 source "$ROS_SETUP"
 
+# Force Gazebo to use the stable Ogre 1.x render engine under software rendering
+# (Ogre 2.x segfaults in EGL/driCreateNewScreen3 without a dedicated hardware GPU)
+export PX4_GZ_SIM_RENDER_ENGINE=ogre
+export GZ_SIM_RENDER_ENGINE=ogre
+
 # --- Allow arming without a Ground Control Station ---------------------------
 # The gz_x500 airframe defaults NAV_DLL_ACT to 2 (hold-on-data-link-loss),
 # which as a side effect makes PX4 REQUIRE a GCS connection to arm
