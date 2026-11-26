@@ -29,14 +29,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         vim \
     && rm -rf /var/lib/apt/lists/*
 
-# --- Micro XRCE-DDS Agent v3.0.2 (connects PX4 <-> ROS 2) -------------------
-# Not packaged for Jazzy in apt; build from source. v3 matches PX4's
-# UXRCE_DDS_CLIENT_USE_DDS_V3 client (see boards/px4/sitl/default.px4board).
+# --- Micro XRCE-DDS Agent v2.4.3 (connects PX4 <-> ROS 2) -------------------
+# Rebuilt at v2.4.3 to match ROS 2 Jazzy's Fast DDS 2.14.0 pairing and PX4's
+# default protocol v2 client (UXRCE_DDS_CLIENT_USE_DDS_V3 unset).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake git ca-certificates \
         ros-jazzy-rosidl-default-generators ros-jazzy-rosidl-default-runtime \
         libasio-dev libtinyxml2-dev \
-    && git clone -q -b v3.0.2 --depth 1 https://github.com/eProsima/Micro-XRCE-DDS-Agent.git \
+    && git clone -q -b v2.4.3 --depth 1 https://github.com/eProsima/Micro-XRCE-DDS-Agent.git \
     && cmake -S Micro-XRCE-DDS-Agent -B Micro-XRCE-DDS-Agent/build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build Micro-XRCE-DDS-Agent/build -j"$(nproc)" \
     && cmake --install Micro-XRCE-DDS-Agent/build \
@@ -47,7 +47,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # PX4's SITL build needs kconfiglib (menuconfig), empy, jinja2, etc.
 # Snapshot of PX4-Autopilot/Tools/setup/requirements.txt kept in this context.
 COPY px4-requirements.txt /tmp/px4-requirements.txt
-RUN pip3 install --no-cache-dir --break-system-packages -r /tmp/px4-requirements.txt \
+RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed -r /tmp/px4-requirements.txt \
     && rm -f /tmp/px4-requirements.txt
 
 # PX4 checks out under a host user but the container runs as root -> silence

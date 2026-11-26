@@ -220,3 +220,4 @@ PY
 | 2026-10-15 | M1 | Initial capture. PX4 arming fix (NAV_DLL_ACT=0), v3 DDS client, ArduPilot sim option, QGC installed. |
 | 2026-10-15 | M3 | Two-drone model verified. Corrected: MAV_SYS_ID IS auto-offset (rcS:134); one shared XRCE agent on 8888; added GZ_IP=127.0.0.1 + BEST_EFFORT QoS requirements. |
 | 2026-10-15 | M4 | Leader-follower swarm_coordinator (centralized, through the M2 service seam). Fixed offboard nav_state 20→14. Added HOLD settle phase + `--swarm` flag. Documented per-drone local frames + frame_offset. |
+| 2026-11-26 | M4 | Pinned XRCE-DDS agent to **v2.4.3** (protocol v2, matching Fast DDS 2.14 on Jazzy) and removed the stale `UXRCE_DDS_CLIENT_USE_DDS_V3` board setting. Subscribed to the versioned `vehicle_status_v4` topic (PX4 publishes no unsuffixed status topic), so armed/offboard now update. `sim.sh trigger` publishes once instead of forever. Two-drone mission re-verified headless + GUI (TAKEOFF→FOLLOW→HOLD→LAND→DONE). |

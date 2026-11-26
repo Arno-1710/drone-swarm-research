@@ -40,15 +40,13 @@ if [[ -f "$AIRFRAME" ]] && grep -q 'param set-default NAV_DLL_ACT 2' "$AIRFRAME"
     echo "==> Patched airframe: NAV_DLL_ACT 2 -> 0 (no GCS required to arm)"
 fi
 
-# --- Force PX4's XRCE-DDS client to DDS protocol v3 ---------------------------
-# The agent is built from source at v3.0.2 (apt has no package), which speaks
-# DDS v3. PX4's SITL default is the v2 client -> handshake would fail silently.
-# Enabled in the board defconfig (also NOT git-tracked -> patch here).
+# --- Micro XRCE-DDS client (protocol v2 matching agent v2.4.3 / Fast DDS 2.14) -
+# ROS 2 Jazzy pairs with Fast DDS 2.14.0 and Micro XRCE-DDS Agent v2.4.3.
+# Ensure CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3 is unset in the board config.
 PX4BOARD="$PX4_DIR/boards/px4/sitl/default.px4board"
-if [[ -f "$PX4BOARD" ]] && ! grep -qx 'CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3=y' "$PX4BOARD"; then
-    sed -i '/CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3/d' "$PX4BOARD"   # drop stale/"is not set"
-    echo 'CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3=y' >> "$PX4BOARD"
-    echo "==> Enabled PX4 v3 DDS client (matches XRCE agent v3.0.2)"
+if [[ -f "$PX4BOARD" ]] && grep -q 'CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3' "$PX4BOARD"; then
+    sed -i '/CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3/d' "$PX4BOARD"
+    echo "==> Removed CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3 (matches XRCE agent v2.4.3 on ROS 2 Jazzy)"
 fi
 
 echo "==> [1/3] Launching PX4 SITL + Gazebo (x500)..."
@@ -58,7 +56,6 @@ PX4_PID=$!
 
 echo "==> [2/3] Starting Micro XRCE-DDS Agent (udp4 port 8888)..."
 sleep 5   # give PX4 a moment to come up
-# v3.0.2 installs the binary as MicroXRCEAgent (v2 called it micro-xrce-dds-agent)
 if command -v MicroXRCEAgent >/dev/null 2>&1; then
     MicroXRCEAgent udp4 -p 8888 >> /tmp/sim.log 2>&1 &
 elif command -v micro-xrce-dds-agent >/dev/null 2>&1; then

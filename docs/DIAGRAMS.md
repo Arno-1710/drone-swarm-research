@@ -60,7 +60,7 @@ ArduPilot has no ROS 2 dependency, so it runs natively on the host.
 │        │spawn pose                    │UDP 8888           │
 │  PX4_GZ_MODEL_POSE                    ▼                   │
 │                        ┌──────────────────────────┐       │
-│                        │   MicroXRCEAgent (v3)    │       │
+│                        │  MicroXRCEAgent (v2.4)   │       │
 │                        │   bridges uXRCE ↔ DDS    │       │
 │                        └────────────┬─────────────┘       │
 │                                     │ ROS 2 DDS (dom 0)   │
@@ -118,7 +118,7 @@ two servers, and a coordinator. This is Milestone 3 + 4.
 │           └─────────┬───────────┘              │             │
 │                     ▼ UDP 8888  (ONE shared)   │             │
 │          ┌─────────────────────────┐           │             │
-│          │   MicroXRCEAgent (v3)   │           │             │
+│          │  MicroXRCEAgent (v2.4)  │           │             │
 │          └───────────┬─────────────┘           │             │
 │                      │ ROS 2 DDS (dom 0)       │             │
 │   ┌──────────────────┴─────────────────────────┴──────────┐  │

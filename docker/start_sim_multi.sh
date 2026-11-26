@@ -56,12 +56,11 @@ if [[ -f "$AIRFRAME" ]] && grep -q 'param set-default NAV_DLL_ACT 2' "$AIRFRAME"
     sed -i 's/param set-default NAV_DLL_ACT 2/param set-default NAV_DLL_ACT 0/' "$AIRFRAME"
     echo "==> Patched airframe: NAV_DLL_ACT 2 -> 0"
 fi
-# Force the XRCE-DDS client to DDS v3 (matches the v3.0.2 agent).
+# Ensure XRCE-DDS client uses protocol v2 (matches agent v2.4.3 on ROS 2 Jazzy)
 PX4BOARD="$PX4_DIR/boards/px4/sitl/default.px4board"
-if [[ -f "$PX4BOARD" ]] && ! grep -qx 'CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3=y' "$PX4BOARD"; then
+if [[ -f "$PX4BOARD" ]] && grep -q 'CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3' "$PX4BOARD"; then
     sed -i '/CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3/d' "$PX4BOARD"
-    echo 'CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3=y' >> "$PX4BOARD"
-    echo "==> Enabled PX4 v3 DDS client"
+    echo "==> Removed CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3 (matches XRCE agent v2.4.3 on ROS 2 Jazzy)"
 fi
 
 if [[ ! -x "$PX4_BIN" ]]; then
@@ -157,8 +156,8 @@ if [[ "${1:-}" != "--no-nodes" ]]; then
         echo "==> [4/4] Swarm coordinator (leader-follower, Milestone 4):"
         echo "      leader=drone1 flies waypoints; follower=drone2 holds spacing 2m"
         echo "    Trigger the mission from ANOTHER shell:"
-        echo "      ros2 topic pub /drone_coordinator/swarm_coordinator/start \\"
-        echo "        std_msgs/msg/Empty '{}' -1"
+        echo "      ros2 topic pub --once /drone_coordinator/swarm_coordinator/start \\"
+        echo "        std_msgs/msg/Empty '{}'"
         echo "    Ctrl-C to tear everything down."
         echo ""
         # Spawn in the background so autostart (optional) can publish a trigger

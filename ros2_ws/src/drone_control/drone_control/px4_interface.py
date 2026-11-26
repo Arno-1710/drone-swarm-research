@@ -73,8 +73,12 @@ class PX4Interface(DroneInterface):
         self._node.create_subscription(
             VehicleOdometry, f"{prefix}/out/vehicle_odometry",
             self._on_odometry, PX4_TELEMETRY_QOS)
+        # VehicleStatus is a versioned uORB message (MESSAGE_VERSION = 4), so
+        # PX4 publishes only /fmu/out/vehicle_status_v4. Subscribing to the
+        # unsuffixed name silently receives nothing -> armed/offboard would
+        # never update.
         self._node.create_subscription(
-            VehicleStatus, f"{prefix}/out/vehicle_status",
+            VehicleStatus, f"{prefix}/out/vehicle_status_v4",
             self._on_status, PX4_TELEMETRY_QOS)
 
         # Publishers PX4 consumes.

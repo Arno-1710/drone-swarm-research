@@ -101,8 +101,8 @@ case "${1:-}" in
         echo "==> Triggering swarm mission..."
         docker exec "$NAME" bash -lc \
             'source /opt/ros/jazzy/setup.bash && \
-             ros2 topic pub /drone_coordinator/swarm_coordinator/start \
-             std_msgs/msg/Empty "{}" -1'
+             ros2 topic pub --once /drone_coordinator/swarm_coordinator/start \
+             std_msgs/msg/Empty "{}"'
         ;;
     ardupilot)
         echo "==> Launching ArduPilot SITL (native on host)..."
