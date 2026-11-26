@@ -7,6 +7,9 @@ to standardized state, so it works with any backend and any number of drones.
 
 First behavior: LEADER-FOLLOWER with a spacing offset.
   * The leader flies a configurable waypoint list.
+  * The leader's setpoint is slew-limited to `leader_speed` m/s; followers
+    track that smooth command so they can keep formation instead of chasing a
+    sprinting leader (which caused a verified mid-air collision at 3 m/s).
   * The follower continuously holds `spacing` metres from the leader.
 
 Frames (the subtle part):
@@ -81,6 +84,12 @@ class SwarmCoordinator(Node):
         # drone1 -> (0,0,0), drone2 -> (0,2,0)  (matches start_sim_multi.sh).
         self.declare_parameter("spawn_poses", [0.0, 0.0, 0.0,
                                                0.0, 2.0, 0.0])
+        # Leader setpoint slew rate (m/s). PX4 would otherwise sprint to each
+        # waypoint (~2-3 m/s here) and outrun the follower, which only reacts
+        # to the leader's measured position. With 2 m spacing a 1 s lag made
+        # the leader fly through the follower (verified: 0.08 m separation).
+        # 1.0 m/s keeps the follower within a few decimetres of its slot.
+        self.declare_parameter("leader_speed", 1.0)
         # How close (m, horizontal) before advancing to the next waypoint.
         self.declare_parameter("waypoint_radius", 0.4)
         # Altitude tolerance (m) to consider takeoff complete.
@@ -99,6 +108,7 @@ class SwarmCoordinator(Node):
         self._takeoff_alt = gp("takeoff_alt").get_parameter_value().double_value
         self._rate = gp("rate").get_parameter_value().double_value
         sp = list(gp("spawn_poses").get_parameter_value().double_array_value)
+        self._leader_speed = gp("leader_speed").get_parameter_value().double_value
         self._wp_radius = gp("waypoint_radius").get_parameter_value().double_value
         self._alt_tol = gp("alt_tolerance").get_parameter_value().double_value
         self._hold_settle = gp("hold_settle_sec").get_parameter_value().double_value
@@ -141,6 +151,10 @@ class SwarmCoordinator(Node):
         self._phase = Phase.IDLE
         self._wp_index = 0
         self._hold_start = None   # time entering HOLD (for the settle dwell)
+        # Slew-limited leader setpoint, seeded from the measured position when
+        # FOLLOW starts. Followers track THIS (not the measured leader pos) so
+        # they get a smooth feed-forward target instead of chasing a sprint.
+        self._leader_cmd = None
 
         self.create_timer(1.0 / max(self._rate, 0.5), self._tick)
 
@@ -237,20 +251,38 @@ class SwarmCoordinator(Node):
         if lpos is None:
             return
 
-        # Leader: advance along waypoints.
+        # Seed the slew-limited setpoint at the leader's measured position.
+        if self._leader_cmd is None:
+            self._leader_cmd = list(lpos)
+
+        # Leader: slew the COMMANDED setpoint toward the current waypoint at
+        # leader_speed so the follower can keep formation (PX4's step response
+        # would otherwise outpace it and cause a mid-air collision).
         if self._wp_index < len(self._waypoints):
             wp = self._waypoints[self._wp_index]
-            self._call_goto(leader, wp[0], wp[1], wp[2])
-            # Advance when close enough horizontally.
-            dx = lpos[0] - wp[0]
-            dy = lpos[1] - wp[1]
-            if math.hypot(dx, dy) < self._wp_radius:
+            dx = wp[0] - self._leader_cmd[0]
+            dy = wp[1] - self._leader_cmd[1]
+            dz = wp[2] - self._leader_cmd[2]
+            dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+            step = self._leader_speed / max(self._rate, 0.5)
+            if dist <= step or dist == 0.0:
+                self._leader_cmd = list(wp)
+            else:
+                self._leader_cmd = [
+                    self._leader_cmd[0] + dx / dist * step,
+                    self._leader_cmd[1] + dy / dist * step,
+                    self._leader_cmd[2] + dz / dist * step,
+                ]
+            self._call_goto(leader, *self._leader_cmd)
+
+            # Advance when the ACTUAL leader is close enough horizontally.
+            if math.hypot(lpos[0] - wp[0], lpos[1] - wp[1]) < self._wp_radius:
                 self.get_logger().info(
                     f"leader reached wp {self._wp_index} -> next")
                 self._wp_index += 1
 
-        # Followers: keep tracking the leader this tick.
-        self._track_followers(lpos)
+        # Followers: track the smooth commanded position, not the measured one.
+        self._track_followers(self._leader_cmd)
 
         # Leader finished the path -> HOLD so the follower settles on its
         # offset before we land (do NOT jump straight to LAND).
@@ -301,9 +333,10 @@ def main(args=None):
         from std_msgs.msg import Empty
         node.create_subscription(
             Empty, "~/start", lambda _msg: node.start(), 10)
+        start_topic = f"{node.get_namespace().rstrip('/')}/{node.get_name()}/start"
         node.get_logger().info(
             "Waiting for mission start. Trigger with:\n"
-            "  ros2 topic pub --once /swarm_coordinator/start std_msgs/msg/Empty '{}'\n"
+            f"  ros2 topic pub --once {start_topic} std_msgs/msg/Empty '{{}}'\n"
             "  (or call node.start() )")
     try:
         rclpy.spin(node)
