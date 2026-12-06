@@ -1,42 +1,102 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# sim.sh — one-command launcher for the drone sim. Run from THIS machine's
-# terminal (not inside Docker). Handles the container + Gazebo GUI wiring.
-#
-#   ./sim.sh single     one PX4 drone + interactive CLI (takeoff/x/y/z/land)
-#   ./sim.sh swarm      two PX4 drones + swarm coordinator (leader-follower)
-#   ./sim.sh ardupilot  ArduPilot SITL + QGroundControl (native, no Docker)
-#   ./sim.sh down       tear down any running sim containers
-#   ./sim.sh shell      open a shell in a running sim container
-#
-# First run of a Docker mode builds the image (slow, one-time).
+# sim.sh — one-command launcher & controller for the drone sim.
+# Run from THIS machine's terminal (not inside Docker).
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PX4_DIR="${PX4_DIR:-$HOME/PX4-Autopilot}"
+WORLDS_DIR="$PX4_DIR/Tools/simulation/gz/worlds"
 IMAGE="drone-sim:jazzy"
-NAME="drone-sim"          # container name (single & swarm reuse it)
+NAME="drone-sim"
 
 usage() {
     cat <<'EOF'
-sim.sh — one-command launcher for the drone sim. Run from THIS machine's
-terminal (not inside Docker). Handles the container + Gazebo GUI wiring.
+sim.sh — one-command launcher & controller for the drone sim.
 
-  ./sim.sh single     one PX4 drone + interactive CLI (takeoff/x/y/z/land)
-  ./sim.sh swarm      two PX4 drones + swarm coordinator (leader-follower)
-  ./sim.sh trigger    start the swarm mission (run after ./sim.sh swarm)
-  ./sim.sh ardupilot  ArduPilot SITL + QGroundControl (native, no Docker)
-  ./sim.sh down       tear down any running sim containers
-  ./sim.sh logs       tail the sim's full debug log (XRCE/PX4/nodes)
-  ./sim.sh shell      open a shell in a running sim container
+Launch modes (pass any built-in world name, see './sim.sh worlds'):
+  ./sim.sh worlds                       list all built-in Gazebo backgrounds/worlds
+  ./sim.sh single [world]               1 PX4 drone + interactive CLI (default: default)
+  ./sim.sh swarm  [world]               2 PX4 drones + leader-follower (default: default)
+  ./sim.sh research [world] [n_uav]     N-UAV research stack + /map + network monitor
+                                        (default: walls, 3 UAVs)
+  ./sim.sh ardupilot                    ArduPilot SITL + QGroundControl (native)
 
-First run of a Docker mode builds the image (slow, one-time).
+Swarm control commands (while './sim.sh research' is running):
+  ./sim.sh takeoff [alt_m] [drone_id]   arm & takeoff (default: 2.0m, 0=all UAVs)
+  ./sim.sh goto <id> <n> <e> <d> [frm]  fly UAV <id> to NED (default frame: world_ned)
+  ./sim.sh hold [drone_id]              hold position (default: 0=all UAVs)
+  ./sim.sh rtl  [alt_m] [drone_id]      return to local home (default: 2.0m, 0=all)
+  ./sim.sh land [drone_id]              land (default: 0=all UAVs)
+  ./sim.sh status                       live snapshot of UAVs, coverage & network
+  ./sim.sh trigger                      start the 2-drone './sim.sh swarm' mission
+
+Utilities:
+  ./sim.sh down                         tear down running sim container(s)
+  ./sim.sh logs                         tail the sim's full debug log
+  ./sim.sh shell                        open a ROS 2 shell inside the running container
+
+Environment overrides:
+  HEADLESS=1            run Gazebo without GUI window (faster, CI/testing)
+  N_UAV=3               number of UAVs for research mode
+  PX4_GZ_WORLD=forest   built-in Gazebo world/background
+  LEADER_MODEL=gz_hex_x leader airframe (inst 0; default: gz_hex_x)
+  FOLLOWER_MODEL=gz_x500 follower airframe (inst >=1; default: gz_x500)
+  PX4_SIM_MODEL=...     override all UAVs to one model (gz_x500, gz_x500_lidar_2d, gz_hex_x)
 EOF
+}
+
+# --- world discovery & validation -------------------------------------------
+list_worlds() {
+    if [[ ! -d "$WORLDS_DIR" ]]; then
+        echo "ERROR: PX4 worlds directory not found: $WORLDS_DIR" >&2
+        exit 1
+    fi
+    echo "Built-in Gazebo worlds ($WORLDS_DIR):"
+    local w desc
+    while IFS= read -r w; do
+        case "$w" in
+            default)         desc="open flat ground (baseline)" ;;
+            walls)           desc="walled obstacle course (indoor/urban exploration)" ;;
+            forest)          desc="dense tree canopy (cluttered outdoor exploration)" ;;
+            baylands)        desc="large outdoor park terrain (long-range / comm testing)" ;;
+            lawn)            desc="grassy outdoor field" ;;
+            windy)           desc="open terrain with wind disturbance" ;;
+            ridge)           desc="hilly ridge terrain (elevation / line-of-sight)" ;;
+            aruco)           desc="ArUco marker landing pad" ;;
+            moving_platform) desc="dynamic moving landing platform" ;;
+            rover)           desc="ground rover environment" ;;
+            kthspacelab)     desc="indoor space lab arena" ;;
+            kth_marinarium)  desc="aquatic / basin environment" ;;
+            underwater)      desc="underwater environment" ;;
+            frictionless)    desc="frictionless surface testbed" ;;
+            *)               desc="built-in PX4 Gazebo world" ;;
+        esac
+        printf "  %-18s %s\n" "$w" "$desc"
+    done < <(ls -1 "$WORLDS_DIR"/*.sdf 2>/dev/null | xargs -n1 basename | sed 's/\.sdf$//' | sort)
+    echo ""
+    echo "Examples:"
+    echo "  ./sim.sh research forest 3          # 3 UAVs in forest (GUI)"
+    echo "  ./sim.sh research baylands 4        # 4 UAVs in baylands (GUI)"
+    echo "  HEADLESS=1 ./sim.sh research walls  # 3 UAVs in walls (headless)"
+}
+
+validate_world() {
+    local world="$1"
+    if [[ ! -f "$WORLDS_DIR/${world}.sdf" ]]; then
+        echo "ERROR: Unknown Gazebo world '$world'." >&2
+        echo "" >&2
+        list_worlds >&2
+        exit 1
+    fi
 }
 
 # --- host prep: let the container draw Gazebo via XWayland -------------------
 prep_gui() {
+    if [[ "${HEADLESS:-0}" == "1" ]]; then
+        return 0
+    fi
     xhost +local:docker >/dev/null 2>&1 \
         || echo "    (xhost failed — is Xwayland running? GUI may not show)"
 }
@@ -49,8 +109,7 @@ ensure_image() {
     fi
 }
 
-# --- common docker run flags (shared by single + swarm) ---------------------
-# Detached, privileged, host networking, GUI sockets, repo + PX4 mounted.
+# --- common docker run flags ------------------------------------------------
 run_container() {
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     docker run -d --name "$NAME" \
@@ -70,34 +129,157 @@ run_container() {
     echo "==> Container '$NAME' up."
 }
 
-# --- exec a launcher inside the container -----------------------------------
-exec_in() {
-    # XRCE-DDS + PX4 are extremely chatty (thousands of ProxyClient debug
-    # lines). Send their stdout to a log inside the container so the terminal
-    # stays readable; keep our own milestone echoes on the console.
-    docker exec "$NAME" bash -lc \
-        'source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && '"$1"' > /tmp/sim.log 2>&1'
+# --- helper: ensure container is running ------------------------------------
+require_running() {
+    if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
+        echo "ERROR: Container '$NAME' is not running. Start it first with './sim.sh research'." >&2
+        exit 1
+    fi
+}
+
+# --- helper: publish JSON command to /swarm_manager/command -----------------
+pub_swarm_cmd() {
+    local json_payload="$1"
+    require_running
+    docker exec "$NAME" bash -lc "
+        source /opt/ros/jazzy/setup.bash
+        source /workspace/drone-sim/ros2_ws/install/setup.bash 2>/dev/null || true
+        ros2 topic pub --once /swarm_manager/command std_msgs/msg/String '{data: \"$json_payload\"}' >/dev/null
+    "
 }
 
 case "${1:-}" in
+    worlds)
+        list_worlds
+        ;;
     single)
+        WORLD="${2:-${PX4_GZ_WORLD:-default}}"
+        validate_world "$WORLD"
         prep_gui; ensure_image; run_container
-        echo "==> Launching single-drone sim + interactive CLI..."
+        echo "==> Launching single-drone sim (world=$WORLD, headless=${HEADLESS:-0})..."
         echo "    (type: takeoff / x 1 / y 5 / z -2 / land ; Ctrl-C to stop)"
         docker exec -it "$NAME" bash -lc \
-            'source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && ./start_sim.sh'
+            "source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && PX4_GZ_WORLD='$WORLD' HEADLESS='${HEADLESS:-}' ./start_sim.sh"
         ;;
     swarm)
+        WORLD="${2:-${PX4_GZ_WORLD:-default}}"
+        LEADER_VAL="${LEADER_MODEL:-${PX4_SIM_MODEL:-gz_hex_x}}"
+        FOLLOWER_VAL="${FOLLOWER_MODEL:-${PX4_SIM_MODEL:-gz_x500}}"
+        validate_world "$WORLD"
         prep_gui; ensure_image; run_container
-        echo "==> Launching TWO-drone swarm (leader-follower)..."
-        echo "    Gazebo window opens shortly."
-        echo "    When ready, trigger the mission from a SECOND terminal:"
-        echo "      ./sim.sh trigger"
+        echo "==> Launching TWO-drone swarm (world=$WORLD, leader=$LEADER_VAL, follower=$FOLLOWER_VAL, headless=${HEADLESS:-0})..."
+        echo "    When ready, trigger the mission from a SECOND terminal: ./sim.sh trigger"
         docker exec "$NAME" bash -lc \
-            'source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && ./start_sim_multi.sh --swarm'
+            "source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && PX4_GZ_WORLD='$WORLD' LEADER_MODEL='$LEADER_VAL' FOLLOWER_MODEL='$FOLLOWER_VAL' HEADLESS='${HEADLESS:-}' ./start_sim_multi.sh --swarm"
+        ;;
+    research)
+        WORLD="${2:-${PX4_GZ_WORLD:-walls}}"
+        N_UAV_VAL="${3:-${N_UAV:-3}}"
+        LEADER_VAL="${LEADER_MODEL:-${PX4_SIM_MODEL:-gz_hex_x}}"
+        FOLLOWER_VAL="${FOLLOWER_MODEL:-${PX4_SIM_MODEL:-gz_x500}}"
+        validate_world "$WORLD"
+        prep_gui; ensure_image; run_container
+        echo "==> Launching Multi-UAV Research Stack (N_UAV=$N_UAV_VAL, world=$WORLD, leader=$LEADER_VAL, followers=$FOLLOWER_VAL, headless=${HEADLESS:-0})..."
+        echo "    Control from another terminal: ./sim.sh takeoff | status | goto | rtl | land"
+        docker exec "$NAME" bash -lc \
+            "source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && HEADLESS='${HEADLESS:-}' N_UAV='$N_UAV_VAL' PX4_GZ_WORLD='$WORLD' LEADER_MODEL='$LEADER_VAL' FOLLOWER_MODEL='$FOLLOWER_VAL' ./start_sim_multi.sh --research"
+        ;;
+    takeoff)
+        ALT="${2:-2.0}"
+        DID="${3:-0}"
+        echo "==> Takeoff (drone_id=$DID, altitude=${ALT}m)..."
+        pub_swarm_cmd "{\\\"action\\\":\\\"takeoff\\\",\\\"drone_id\\\":$DID,\\\"altitude_m\\\":$ALT}"
+        ;;
+    land)
+        DID="${2:-0}"
+        echo "==> Land (drone_id=$DID)..."
+        pub_swarm_cmd "{\\\"action\\\":\\\"land\\\",\\\"drone_id\\\":$DID}"
+        ;;
+    hold)
+        DID="${2:-0}"
+        echo "==> Hold (drone_id=$DID)..."
+        pub_swarm_cmd "{\\\"action\\\":\\\"hold\\\",\\\"drone_id\\\":$DID}"
+        ;;
+    rtl)
+        ALT="${2:-2.0}"
+        DID="${3:-0}"
+        echo "==> Return Home (drone_id=$DID, altitude=${ALT}m)..."
+        pub_swarm_cmd "{\\\"action\\\":\\\"rtl\\\",\\\"drone_id\\\":$DID,\\\"altitude_m\\\":$ALT}"
+        ;;
+    goto)
+        if [[ $# -lt 5 ]]; then
+            echo "Usage: ./sim.sh goto <drone_id> <north> <east> <down> [frame_id=world_ned]" >&2
+            exit 1
+        fi
+        DID="$2"; N="$3"; E="$4"; D="$5"; FRM="${6:-world_ned}"
+        echo "==> GoTo (drone_id=$DID, target=[$N, $E, $D], frame=$FRM)..."
+        pub_swarm_cmd "{\\\"action\\\":\\\"goto\\\",\\\"drone_id\\\":$DID,\\\"target_ned\\\":[$N,$E,$D],\\\"frame_id\\\":\\\"$FRM\\\"}"
+        ;;
+    status)
+        require_running
+        docker exec "$NAME" bash -lc '
+            source /opt/ros/jazzy/setup.bash
+            source /workspace/drone-sim/ros2_ws/install/setup.bash 2>/dev/null || true
+            python3 - << "PYEOF"
+import json, time
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy
+from nav_msgs.msg import Odometry
+from std_msgs.msg import Float32, String
+from drone_control_interfaces.msg import DroneState
+
+QOS = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
+                 reliability=ReliabilityPolicy.BEST_EFFORT,
+                 durability=DurabilityPolicy.VOLATILE)
+
+class StatusReader(Node):
+    def __init__(self):
+        super().__init__("sim_status_reader")
+        self.pos, self.st, self.net, self.cov = {}, {}, None, None
+        for i in range(1, 10):
+            self.create_subscription(Odometry, f"/uav_{i}/position", self._mp(i), QOS)
+            self.create_subscription(DroneState, f"/uav_{i}/status", self._ms(i), QOS)
+        self.create_subscription(String, "/swarm/network_state", self._on_net, 10)
+        self.create_subscription(Float32, "/swarm/coverage", self._on_cov, 10)
+    def _mp(self, i):
+        return lambda m: self.pos.__setitem__(i, (m.pose.pose.position.x, m.pose.pose.position.y, m.pose.pose.position.z))
+    def _ms(self, i):
+        return lambda m: self.st.__setitem__(i, m)
+    def _on_net(self, m):
+        self.net = json.loads(m.data)
+    def _on_cov(self, m):
+        self.cov = float(m.data)
+
+rclpy.init()
+n = StatusReader()
+t0 = time.monotonic()
+while time.monotonic() - t0 < 2.5:
+    rclpy.spin_once(n, timeout_sec=0.1)
+ids = sorted(set(n.pos) | set(n.st))
+if not ids:
+    print("No UAV telemetry received yet (is ./sim.sh research finished booting?).")
+else:
+    print(f"Active UAVs ({len(ids)}):")
+    for i in ids:
+        p = n.pos.get(i)
+        s = n.st.get(i)
+        pstr = f"({p[0]:6.2f}, {p[1]:6.2f}, {p[2]:6.2f})" if p else "(n/a)"
+        sstr = f"armed={s.armed} offboard={s.offboard} batt={s.battery_pct:.0f}%" if s else "status=n/a"
+        print(f"  uav_{i}: world_ned={pstr} | {sstr}")
+if n.cov is not None:
+    print(f"Coverage: {n.cov:.2f}%")
+if n.net is not None:
+    fc = n.net.get("fully_connected")
+    gcs = n.net.get("gcs_reachable")
+    print(f"Network:  fully_connected={fc} gcs_reachable={gcs}")
+n.destroy_node()
+rclpy.shutdown()
+PYEOF
+        '
         ;;
     trigger)
-        # Publish the mission-start message to the running swarm coordinator.
+        require_running
         echo "==> Triggering swarm mission..."
         docker exec "$NAME" bash -lc \
             'source /opt/ros/jazzy/setup.bash && \
@@ -111,16 +293,16 @@ case "${1:-}" in
     down)
         echo "==> Tearing down sim container(s)..."
         docker rm -f "$NAME" m4e m4c m4d >/dev/null 2>&1 || true
-        # Stop any host-side ArduPilot leftovers (bracket trick avoids self-kill).
         pkill -f "[a]rducopter" 2>/dev/null || true
         pkill -f "[m]avproxy" 2>/dev/null || true
         echo "    done."
         ;;
     logs)
-        # Tail the sim's full output (XRCE/PX4 debug + node logs).
+        require_running
         docker exec "$NAME" bash -lc 'tail -f /tmp/sim.log'
         ;;
     shell)
+        require_running
         prep_gui
         docker exec -it "$NAME" bash -lc \
             'source /opt/ros/jazzy/setup.bash && \

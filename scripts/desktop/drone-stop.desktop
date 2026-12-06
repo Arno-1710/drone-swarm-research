@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Stop Drone Sim
+Comment=Tear down all running Gazebo, PX4, Docker and ArduPilot simulations
+Exec=/home/os/drone-sim/scripts/desktop_launcher.sh stop
+Icon=process-stop
+Terminal=false
+Categories=Development;Engineering;
+Keywords=drone;stop;shutdown;docker;gazebo;

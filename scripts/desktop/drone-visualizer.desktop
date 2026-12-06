@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Drone Sim Visualizer
+Comment=Open interactive 3D/2D Drone Sim Visualizer in browser
+Exec=xdg-open /home/os/drone-sim/visualizer.html
+Icon=preferences-desktop-display
+Terminal=false
+Categories=Development;Science;Engineering;
+Keywords=drone;visualizer;3d;simulation;

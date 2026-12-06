@@ -15,9 +15,12 @@ Frame: local NED (up = -z), matching PX4 natively.  No sign flip needed
 at this layer; altitude_to_ned_z() is applied by callers above.
 """
 
+import math
+
 import rclpy
 from rclpy.node import Node
 from px4_msgs.msg import (
+    BatteryStatus,
     OffboardControlMode,
     TrajectorySetpoint,
     VehicleCommand,
@@ -80,6 +83,9 @@ class PX4Interface(DroneInterface):
         self._node.create_subscription(
             VehicleStatus, f"{prefix}/out/vehicle_status_v4",
             self._on_status, PX4_TELEMETRY_QOS)
+        self._node.create_subscription(
+            BatteryStatus, f"{prefix}/out/battery_status_v1",
+            self._on_battery, PX4_TELEMETRY_QOS)
 
         # Publishers PX4 consumes.
         self._pub_offboard = self._node.create_publisher(
@@ -98,10 +104,12 @@ class PX4Interface(DroneInterface):
 
     # --- telemetry callbacks ----------------------------------------------
     def _on_odometry(self, msg: VehicleOdometry):
-        # px4_msgs VehicleOdometry.position is [x, y, z] in NED.
-        self._state.position_ned = [float(msg.position[0]),
-                                    float(msg.position[1]),
-                                    float(msg.position[2])]
+        # px4_msgs VehicleOdometry.position is [x, y, z] in local NED.
+        pos = [float(msg.position[0]),
+               float(msg.position[1]),
+               float(msg.position[2])]
+        if all(math.isfinite(v) for v in pos):
+            self._state.position_ned = pos
 
     def _on_status(self, msg: VehicleStatus):
         # VehicleStatus arming_state: 1 = DISARMED, 2 = ARMED
@@ -110,6 +118,10 @@ class PX4Interface(DroneInterface):
         # see msg/versioned/VehicleStatus.msg). Was wrongly 20 -> offboard
         # never reported true.
         self._state.offboard = (msg.nav_state == 14)
+
+    def _on_battery(self, msg: BatteryStatus):
+        if msg.connected and math.isfinite(msg.remaining) and msg.remaining >= 0.0:
+            self._state.battery_pct = max(0.0, min(100.0, float(msg.remaining) * 100.0))
 
     # --- offboard stream (must run continuously) --------------------------
     def _stream_offboard(self):
@@ -149,9 +161,9 @@ class PX4Interface(DroneInterface):
 
     # --- DroneInterface implementation ------------------------------------
     def arm(self, arm: bool = True) -> bool:
-        # param1 = 1 arm, 21010 disarm (PX4 disarm magic value)
+        # PX4 ARMING_ACTION_ARM = 1.0, ARMING_ACTION_DISARM = 0.0
         self._send_command(VEHICLE_CMD_COMPONENT_ARM_DISARM,
-                           param1=1.0 if arm else 21010.0)
+                           param1=1.0 if arm else 0.0)
         self._node.get_logger().info("Arming..." if arm else "Disarming...")
         return True
 

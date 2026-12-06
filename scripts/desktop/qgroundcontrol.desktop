@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=QGroundControl
+GenericName=Ground Control Station
+Comment=Flight planning and real-time PX4/ArduPilot telemetry dashboard
+Exec=/home/os/applications/QGroundControl.AppImage
+Icon=/home/os/applications/icons/QGroundControl.png
+Terminal=false
+Categories=Utility;Engineering;
+Keywords=drone;uav;px4;ardupilot;gcs;qgc;

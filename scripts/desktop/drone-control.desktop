@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Swarm Flight Deck
+Comment=One-click takeoff, goto, status, coverage, network & logs for running Gazebo sim
+Exec=/home/os/drone-sim/scripts/desktop_launcher.sh control
+Icon=input-gaming
+Terminal=false
+Categories=Development;Science;Engineering;
+Keywords=drone;swarm;control;takeoff;status;ros2;

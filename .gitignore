@@ -10,6 +10,7 @@ __pycache__/
 .venv/
 venv/
 *.py[cod]
+.pytest_cache/
 
 # ---- PX4 ----
 # PX4-Autopilot is a separate huge repo; don't track it here

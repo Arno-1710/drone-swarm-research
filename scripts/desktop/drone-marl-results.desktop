@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=MARL Results & Benchmarks
+Comment=Run MARL tests/benchmarks and open saved experiment CSVs and plots
+Exec=/home/os/drone-sim/scripts/desktop_launcher.sh results
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Development;Science;Engineering;
+Keywords=marl;rl;ppo;benchmark;results;drone;

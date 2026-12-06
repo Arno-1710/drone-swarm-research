@@ -49,9 +49,9 @@ if [[ -f "$PX4BOARD" ]] && grep -q 'CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3' "$PX4BOA
     echo "==> Removed CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3 (matches XRCE agent v2.4.3 on ROS 2 Jazzy)"
 fi
 
-echo "==> [1/3] Launching PX4 SITL + Gazebo (x500)..."
-# PX4's own gz_x500 target spawns the drone AND the Gazebo GUI.
-(cd "$PX4_DIR" && make px4_sitl gz_x500) >> /tmp/sim.log 2>&1 &
+echo "==> [1/3] Launching PX4 SITL + Gazebo (x500, world=${PX4_GZ_WORLD:-default})..."
+# PX4's own gz_x500 target spawns the drone AND the Gazebo GUI (unless HEADLESS=1).
+(cd "$PX4_DIR" && PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}" HEADLESS="${HEADLESS:-}" make px4_sitl gz_x500) >> /tmp/sim.log 2>&1 &
 PX4_PID=$!
 
 echo "==> [2/3] Starting Micro XRCE-DDS Agent (udp4 port 8888)..."

@@ -1,0 +1,4 @@
+policy,step,coverage_pct,gcs_coverage_pct,connectivity_ratio,full_connectivity_ratio,disconnection_steps,messages_sent,messages_delivered,collisions,total_reward
+Random,200.0,44.1832,42.8376,0.9633,0.893,22.0,383.4,383.4,6.6,274.65
+Frontier (naive),111.8,96.1672,95.9212,0.5822,0.4377,138.4,292.2,292.2,0.0,721.784
+Frontier (comm-aware),188.0,79.9438,79.9438,0.8239,0.7874,102.4,398.8,398.8,53.2,457.62

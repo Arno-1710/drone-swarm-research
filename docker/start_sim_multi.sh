@@ -39,23 +39,56 @@ source "$ROS_SETUP"
 export PX4_GZ_SIM_RENDER_ENGINE=ogre
 export GZ_SIM_RENDER_ENGINE=ogre
 
-# --- Flags --------------------------------------------------------------------
+# --- Flags & Research Config --------------------------------------------------
 SWARM=0
+RESEARCH=0
+NO_NODES=0
 for arg in "$@"; do
     case "$arg" in
         --swarm)     SWARM=1 ;;
-        --no-nodes)  ;;  # handled below
-        *)           ;;  # ignore unknown (kept for forward-compat)
+        --research)  RESEARCH=1 ;;
+        --no-nodes)  NO_NODES=1 ;;
+        *)           ;;
     esac
 done
 
+if [[ $RESEARCH -eq 1 ]]; then
+    N_UAV="${N_UAV:-3}"
+    PX4_GZ_WORLD="${PX4_GZ_WORLD:-walls}"
+else
+    N_UAV="${N_UAV:-2}"
+    PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}"
+fi
+autostart_for_model() {
+    case "$1" in
+        gz_x500_lidar_2d) echo 4013 ;;
+        gz_hex_x)         echo 4022 ;;
+        *)                echo 4001 ;;
+    esac
+}
+
+# Per-role airframe models:
+#   - Default: leader (inst 0) = gz_hex_x (hexacopter), followers (inst >=1) = gz_x500 (quadcopter)
+#   - If PX4_SIM_MODEL is explicitly set, it acts as the default for both unless LEADER_MODEL / FOLLOWER_MODEL is set.
+if [[ -n "${PX4_SIM_MODEL:-}" ]]; then
+    LEADER_MODEL="${LEADER_MODEL:-$PX4_SIM_MODEL}"
+    FOLLOWER_MODEL="${FOLLOWER_MODEL:-$PX4_SIM_MODEL}"
+else
+    LEADER_MODEL="${LEADER_MODEL:-gz_hex_x}"
+    FOLLOWER_MODEL="${FOLLOWER_MODEL:-gz_x500}"
+fi
+
 # --- Same idempotent patches as start_sim.sh ---------------------------------
 # NAV_DLL_ACT: allow arming without a GCS (headless sim).
-AIRFRAME="$PX4_DIR/ROMFS/px4fmu_common/init.d-posix/airframes/4001_gz_x500"
-if [[ -f "$AIRFRAME" ]] && grep -q 'param set-default NAV_DLL_ACT 2' "$AIRFRAME"; then
-    sed -i 's/param set-default NAV_DLL_ACT 2/param set-default NAV_DLL_ACT 0/' "$AIRFRAME"
-    echo "==> Patched airframe: NAV_DLL_ACT 2 -> 0"
-fi
+for AIRFRAME in \
+    "$PX4_DIR/ROMFS/px4fmu_common/init.d-posix/airframes/4001_gz_x500" \
+    "$PX4_DIR/ROMFS/px4fmu_common/init.d-posix/airframes/4013_gz_x500_lidar_2d" \
+    "$PX4_DIR/ROMFS/px4fmu_common/init.d-posix/airframes/4022_gz_hex_x"; do
+    if [[ -f "$AIRFRAME" ]] && grep -q 'param set-default NAV_DLL_ACT 2' "$AIRFRAME"; then
+        sed -i 's/param set-default NAV_DLL_ACT 2/param set-default NAV_DLL_ACT 0/' "$AIRFRAME"
+        echo "==> Patched airframe $(basename "$AIRFRAME"): NAV_DLL_ACT 2 -> 0"
+    fi
+done
 # Ensure XRCE-DDS client uses protocol v2 (matches agent v2.4.3 on ROS 2 Jazzy)
 PX4BOARD="$PX4_DIR/boards/px4/sitl/default.px4board"
 if [[ -f "$PX4BOARD" ]] && grep -q 'CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3' "$PX4BOARD"; then
@@ -69,50 +102,75 @@ if [[ ! -x "$PX4_BIN" ]]; then
 fi
 
 cleanup() {
+    trap - INT TERM
     echo ""
     echo "Shutting down all drones..."
-    kill 0 2>/dev/null
-    wait 2>/dev/null
+    kill 0 2>/dev/null || true
+    wait 2>/dev/null || true
 }
 trap cleanup INT TERM
 
 # --- Launch N PX4 instances into one world -----------------------------------
 # Instance 0 starts the world; instance >=1 joins with PX4_GZ_STANDALONE=1 and
-# a unique spawn pose (metres) so the drones don't overlap.
-declare -a POSES=("0,0" "0,2")   # index = instance
+# a unique spawn pose (metres) matching swarm_control.frames.default_spawn_poses_enu.
+pose_for_instance() {
+    local idx=$1
+    local col=$(( (idx / 2) * 2 ))
+    local row=$(( (idx % 2) * 2 ))
+    echo "${col},${row}"
+}
 
 launch_instance() {
     local i=$1
     local wdir="$BUILD/instance_$i"
     mkdir -p "$wdir"
+    local pose model autostart
+    pose="$(pose_for_instance "$i")"
+    if [[ $i -eq 0 ]]; then
+        model="$LEADER_MODEL"
+    else
+        model="$FOLLOWER_MODEL"
+    fi
+    autostart="${PX4_SYS_AUTOSTART:-$(autostart_for_model "$model")}"
+
+    # Clear cached PX4 EEPROM params if this instance switched airframe models
+    # (prevents stale 4-rotor params lingering when switching to 6-rotor hex_x).
+    if [[ ! -f "$wdir/.last_model" ]] || [[ "$(cat "$wdir/.last_model" 2>/dev/null)" != "$model" ]]; then
+        rm -rf "$wdir/eeprom"
+        echo "$model" > "$wdir/.last_model"
+    fi
 
     local -a env=(
-        "PX4_SIM_MODEL=gz_x500"
-        "PX4_SYS_AUTOSTART=4001"      # 4001 = gz_x500 airframe
-        # CRITICAL: pin gz-transport discovery to loopback. PX4's own gz_x500
-        # make target sets this (see src/modules/simulation/gz_bridge/
-        # CMakeLists.txt:124). Without it, in a host-network container the
-        # world never gets discovered -> "Waiting for Gazebo world..." timeout.
+        "PX4_SIM_MODEL=$model"
+        "PX4_SYS_AUTOSTART=$autostart"
+        "PX4_GZ_WORLD=$PX4_GZ_WORLD"
+        # CRITICAL: pin gz-transport discovery to loopback.
         "GZ_IP=127.0.0.1"
-        "PX4_GZ_MODEL_POSE=${POSES[$i]:-0,$((i*2))}"
+        "PX4_GZ_MODEL_POSE=${pose}"
     )
+    if [[ -n "${HEADLESS:-}" ]]; then
+        env+=("HEADLESS=$HEADLESS")
+    fi
     # Instance 0 starts the world; the rest attach to it.
     if [[ $i -gt 0 ]]; then
         env+=("PX4_GZ_STANDALONE=1")
     fi
 
-    echo "==> PX4 instance $i  (pose ${POSES[$i]:-0,$((i*2))}, MAV_SYS_ID $((i+1)))"
-    # Run from the per-instance dir so ../../gz_env.sh resolves (see
-    # sitl_multiple_run.sh). -d points px4 at the built ROMFS (etc).
+    local role="follower"
+    [[ $i -eq 0 ]] && role="leader"
+    echo "==> PX4 instance $i [$role] (model=$model, autostart=$autostart, world=$PX4_GZ_WORLD, pose ${pose}, MAV_SYS_ID $((i+1)))"
     ( cd "$wdir" && env "${env[@]}" "$PX4_BIN" -i "$i" -d "$BUILD/etc" \
         >"$wdir/out.log" 2>"$wdir/err.log" ) &
 }
 
-echo "==> [1/4] Launching 2 PX4 instances into one Gazebo world..."
+echo "==> [1/4] Launching $N_UAV PX4 instances into Gazebo world '$PX4_GZ_WORLD'..."
 launch_instance 0
-# Give instance 0 time to start the world before instance 1 attaches.
+# Give instance 0 time to start the world before extra instances attach.
 sleep 12
-launch_instance 1
+for (( i=1; i<N_UAV; i++ )); do
+    launch_instance "$i"
+    sleep 2
+done
 
 echo "==> [2/4] Starting ONE Micro XRCE-DDS Agent (udp 8888) for both drones..."
 sleep 3
@@ -124,23 +182,30 @@ else
     echo "    ERROR: XRCE agent binary not found"; exit 1
 fi
 
-# --- Two drone_server nodes (one ROS namespace each) -------------------------
-if [[ "${1:-}" != "--no-nodes" ]]; then
-    echo "==> [3/4] Building + launching two drone_control servers..."
+# --- ROS 2 nodes --------------------------------------------------------------
+if [[ $NO_NODES -eq 0 ]]; then
+    echo "==> [3/4] Building ROS 2 workspace..."
     (cd "$DRONE_WS" && colcon build) || echo "    (colcon build failed)"
     # shellcheck disable=SC1091
     source "$DRONE_WS/install/setup.bash"
     sleep 2
 
+    if [[ $RESEARCH -eq 1 ]]; then
+        WORLD_SDF="$PX4_DIR/Tools/simulation/gz/worlds/${PX4_GZ_WORLD}.sdf"
+        echo "==> [4/4] Launching swarm_control ($N_UAV UAVs, map='$WORLD_SDF')..."
+        ros2 launch swarm_control swarm.launch.py \
+            "n_uav:=$N_UAV" "sdf_world:=$WORLD_SDF" || true
+        wait 2>/dev/null || true
+        cleanup
+        exit 0
+    fi
+
     # Drone 1 -> PX4 instance 0 (DDS ns /fmu,            MAV_SYS_ID 1)
-    # NOTE: namespace param omitted for drone1 — its default is already "".
-    # Passing `-p namespace:=""` would collapse to `namespace:=` in bash and
-    # fail ROS 2's parameter parsing.
     ros2 run drone_control drone_server --ros-args -r __ns:=/drone1 \
-        -p drone_id:=1 -p target_system:=1 >> /tmp/sim.log 2>&1 &
+        -p drone_id:=1 -p target_system:=1 -p spawn_pose_enu:="[0.0, 0.0, 0.0]" >> /tmp/sim.log 2>&1 &
     # Drone 2 -> PX4 instance 1 (DDS ns /uav_1/fmu,      MAV_SYS_ID 2)
     ros2 run drone_control drone_server --ros-args -r __ns:=/drone2 \
-        -p namespace:=uav_1 -p drone_id:=2 -p target_system:=2 >> /tmp/sim.log 2>&1 &
+        -p namespace:=uav_1 -p drone_id:=2 -p target_system:=2 -p spawn_pose_enu:="[0.0, 2.0, 0.0]" >> /tmp/sim.log 2>&1 &
 
     # Wait for BOTH servers' takeoff services to advertise.
     until ros2 service list 2>/dev/null | grep -q '/drone1/drone_control_server/takeoff' \

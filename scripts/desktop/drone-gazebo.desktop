@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Gazebo Drone Sim
+Comment=Launch Gazebo Harmonic + PX4 Multi-UAV Simulation (Hex Leader + Quad Followers)
+Exec=/home/os/drone-sim/scripts/desktop_launcher.sh gazebo
+Icon=applications-science
+Terminal=false
+Categories=Development;Science;Engineering;
+Keywords=gazebo;px4;drone;swarm;uav;simulation;

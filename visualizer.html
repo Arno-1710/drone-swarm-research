@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Drone Simulation Visualizer & Scenario Studio</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --bg: #090d16;
+      --card-bg: #111827;
+      --card-border: #1f2937;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --drone1: #38bdf8;
+      --drone2: #34d399;
+    }
+    body {
+      background-color: var(--bg);
+      color: #f3f4f6;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #374151;
+      border-radius: 3px;
+    }
+    .glow-cyan {
+      box-shadow: 0 0 15px rgba(56, 189, 248, 0.25);
+    }
+    .glow-emerald {
+      box-shadow: 0 0 15px rgba(52, 211, 153, 0.25);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col p-4 md:p-6 custom-scroll select-none">
+
+  <!-- Header & Status Bar -->
+  <header class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-gray-800">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 font-bold text-xl">
+        ✣
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="font-bold text-xl tracking-tight text-white">Drone Sim Interactive Studio</h1>
+          <span class="px-2 py-0.5 text-xs rounded-full bg-blue-950 text-blue-400 border border-blue-800/60 font-medium">ROS 2 + PX4</span>
+        </div>
+        <p class="text-xs text-gray-400">Interactive Flight Visualizer & Scenario Editor</p>
+      </div>
+    </div>
+
+    <!-- Telemetry status pills -->
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <div class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gray-900 border border-gray-800">
+        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+        <span class="text-gray-300">Physics: <strong class="text-white">Active (100Hz)</strong></span>
+      </div>
+      <div class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gray-900 border border-gray-800">
+        <span class="text-gray-400">Mode:</span>
+        <span id="current-mode-pill" class="text-blue-400 font-semibold uppercase">Offboard</span>
+      </div>
+      <div class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gray-900 border border-gray-800">
+        <span class="text-gray-400">Phase:</span>
+        <span id="phase-pill" class="text-emerald-400 font-semibold uppercase">Hovering</span>
+      </div>
+      <button id="view-mode-btn" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-medium transition flex items-center gap-1.5 text-xs">
+        <span id="view-icon">◰</span> <span id="view-text">3D Isometric View</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Grid -->
+  <main class="grid grid-cols-1 lg:grid-cols-12 gap-5 mt-5 flex-1">
+
+    <!-- Left / Center: 3D Flight Canvas & Visualizer (8 cols) -->
+    <section class="lg:col-span-8 flex flex-col gap-4">
+
+      <!-- Viewport Card -->
+      <div class="relative bg-gray-900/90 border border-gray-800 rounded-2xl overflow-hidden flex flex-col shadow-2xl h-[480px]">
+        
+        <!-- Canvas Overlay Controls -->
+        <div class="absolute top-3 left-3 z-10 flex items-center gap-2 bg-gray-950/80 backdrop-blur-md px-3 py-1.5 rounded-xl border border-gray-800/80 text-xs text-gray-300">
+          <span class="flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-sky-400"></span> Drone 1 (Leader)
+          </span>
+          <span class="text-gray-600">|</span>
+          <span class="flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Drone 2 (Follower)
+          </span>
+          <span class="text-gray-600">|</span>
+          <span class="text-gray-400">Click canvas to set Target</span>
+        </div>
+
+        <div class="absolute top-3 right-3 z-10 flex items-center gap-1.5 bg-gray-950/80 backdrop-blur-md px-2 py-1 rounded-xl border border-gray-800/80 text-xs">
+          <button id="zoom-in" class="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-gray-800 text-gray-300 text-base font-bold">+</button>
+          <button id="zoom-out" class="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-gray-800 text-gray-300 text-base font-bold">-</button>
+          <button id="reset-cam" class="px-2 py-1 rounded-lg hover:bg-gray-800 text-gray-300 text-xs">Reset</button>
+        </div>
+
+        <!-- Flight Canvas -->
+        <canvas id="simCanvas" class="w-full h-full cursor-crosshair"></canvas>
+
+        <!-- Bottom Canvas Telemetry Strip -->
+        <div class="absolute bottom-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-3 bg-gray-950/85 backdrop-blur-md px-4 py-2 rounded-xl border border-gray-800/80 text-xs">
+          <div class="flex items-center gap-5">
+            <div>
+              <span class="text-gray-500 block text-[11px]">DRONE 1 ALTITUDE</span>
+              <span id="hud-alt-1" class="font-mono text-sm text-sky-400 font-bold">2.00 m</span>
+            </div>
+            <div>
+              <span class="text-gray-500 block text-[11px]">POSITION (N, E)</span>
+              <span id="hud-pos-1" class="font-mono text-sm text-white font-semibold">0.00, 0.00 m</span>
+            </div>
+            <div>
+              <span class="text-gray-500 block text-[11px]">VELOCITY</span>
+              <span id="hud-vel-1" class="font-mono text-sm text-emerald-400 font-semibold">0.00 m/s</span>
+            </div>
+            <div id="drone2-hud-container" class="hidden sm:block">
+              <span class="text-gray-500 block text-[11px]">DRONE 2 (OFFSET)</span>
+              <span id="hud-pos-2" class="font-mono text-sm text-emerald-400 font-semibold">+2.00 m trail</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-gray-400 text-xs">Sim Speed:</span>
+            <button id="speed-1x" class="px-2 py-0.5 rounded bg-blue-600 text-white font-mono text-xs">1x</button>
+            <button id="speed-2x" class="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 font-mono text-xs">2x</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Flight Controls Deck -->
+      <div class="bg-gray-900/80 border border-gray-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-arm" class="px-4 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-white font-medium text-xs transition border border-gray-700 flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-red-500" id="arm-dot"></span>
+            <span id="arm-text">Arm Drone</span>
+          </button>
+          <button id="btn-takeoff" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs transition flex items-center gap-1.5 shadow-md shadow-blue-900/30">
+            ▲ Takeoff (2m)
+          </button>
+          <button id="btn-hold" class="px-4 py-2 rounded-xl bg-amber-600/90 hover:bg-amber-500 text-white font-medium text-xs transition flex items-center gap-1.5">
+            ⏸ Hover / Hold
+          </button>
+          <button id="btn-land" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs transition flex items-center gap-1.5">
+            ▼ Land Drone
+          </button>
+          <button id="btn-reset" class="px-3 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-300 font-medium text-xs transition border border-gray-700">
+            ↺ Reset
+          </button>
+        </div>
+
+        <!-- Target Altitude Slider -->
+        <div class="flex items-center gap-3">
+          <label for="alt-slider" class="text-xs text-gray-400 whitespace-nowrap">Target Alt:</label>
+          <input id="alt-slider" type="range" min="0.5" max="8.0" step="0.5" value="2.0" class="w-28 accent-blue-500 cursor-pointer">
+          <span id="alt-val" class="text-xs font-mono font-bold text-sky-400 w-10">2.0m</span>
+        </div>
+      </div>
+
+      <!-- Generated ROS 2 Command Display -->
+      <div class="bg-gray-950 border border-gray-800/90 rounded-2xl p-4 font-mono text-xs text-gray-300 flex flex-col gap-2">
+        <div class="flex items-center justify-between text-gray-400 border-b border-gray-800/60 pb-2">
+          <span class="font-sans font-semibold text-xs text-gray-300 flex items-center gap-2">
+            <span class="text-blue-400">❯_</span> ROS 2 Service Equivalent for Current Action
+          </span>
+          <span class="text-[11px] text-gray-500">Live API Mapping</span>
+        </div>
+        <div id="ros2-cmd-preview" class="text-sky-300 bg-gray-900/60 px-3 py-2 rounded-lg overflow-x-auto whitespace-pre">
+ros2 service call /drone_control_server/takeoff drone_control_interfaces/srv/Takeoff "{altitude: 2.0}"
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Sidebar: Scenario Studio & Mission Parameters (4 cols) -->
+    <section class="lg:col-span-4 flex flex-col gap-4">
+
+      <!-- Scenario Selector Box -->
+      <div class="bg-gray-900/90 border border-gray-800 rounded-2xl p-5 shadow-lg flex flex-col gap-4">
+        <div class="flex items-center justify-between">
+          <h2 class="font-bold text-sm text-white flex items-center gap-2">
+            <span class="text-blue-400">✦</span> Simulation Scenarios
+          </h2>
+          <span class="text-[11px] text-gray-400">Presets & Custom</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <button id="scen-square" class="scenario-btn p-3 rounded-xl border border-blue-500/50 bg-blue-950/40 text-left hover:border-blue-400 transition flex flex-col gap-1 active-scenario">
+            <span class="font-semibold text-white">Square Survey</span>
+            <span class="text-[11px] text-gray-400">3×3m Perimeter</span>
+          </button>
+          <button id="scen-swarm" class="scenario-btn p-3 rounded-xl border border-gray-800 bg-gray-950 text-left hover:border-gray-700 transition flex flex-col gap-1">
+            <span class="font-semibold text-white">Two-Drone Swarm</span>
+            <span class="text-[11px] text-emerald-400">Leader + Follower</span>
+          </button>
+          <button id="scen-figure8" class="scenario-btn p-3 rounded-xl border border-gray-800 bg-gray-950 text-left hover:border-gray-700 transition flex flex-col gap-1">
+            <span class="font-semibold text-white">Figure-8 Loop</span>
+            <span class="text-[11px] text-gray-400">Continuous Path</span>
+          </button>
+          <button id="scen-custom" class="scenario-btn p-3 rounded-xl border border-gray-800 bg-gray-950 text-left hover:border-gray-700 transition flex flex-col gap-1">
+            <span class="font-semibold text-white">Custom Points</span>
+            <span class="text-[11px] text-gray-400">Click to place</span>
+          </button>
+        </div>
+
+        <!-- Waypoints List & Editor -->
+        <div class="border-t border-gray-800 pt-3">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-semibold text-gray-300">Active Waypoints (NED):</span>
+            <button id="btn-clear-wps" class="text-[11px] text-red-400 hover:text-red-300">Clear</button>
+          </div>
+          <div id="waypoint-list" class="space-y-1.5 max-h-36 overflow-y-auto custom-scroll pr-1 text-xs">
+            <!-- Dynamically populated -->
+          </div>
+        </div>
+
+        <!-- Swarm Offset Controls (Shown when Swarm Scenario active) -->
+        <div id="swarm-settings" class="border-t border-gray-800 pt-3 flex flex-col gap-2">
+          <span class="text-xs font-semibold text-emerald-400">Swarm Follower Spacing:</span>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="text-[10px] text-gray-400 block">X (Trail N)</label>
+              <input id="spacing-x" type="number" step="0.5" value="2.0" class="w-full bg-gray-950 border border-gray-800 rounded px-2 py-1 text-xs font-mono text-white">
+            </div>
+            <div>
+              <label class="text-[10px] text-gray-400 block">Y (Side E)</label>
+              <input id="spacing-y" type="number" step="0.5" value="0.0" class="w-full bg-gray-950 border border-gray-800 rounded px-2 py-1 text-xs font-mono text-white">
+            </div>
+            <div>
+              <label class="text-[10px] text-gray-400 block">Z (Vert)</label>
+              <input id="spacing-z" type="number" step="0.5" value="0.0" class="w-full bg-gray-950 border border-gray-800 rounded px-2 py-1 text-xs font-mono text-white">
+            </div>
+          </div>
+        </div>
+
+        <!-- Run Mission Button -->
+        <button id="btn-run-mission" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-xs tracking-wide uppercase transition shadow-lg shadow-blue-900/30">
+          ▶ Execute Mission Scenario
+        </button>
+      </div>
+
+      <!-- Gazebo Environment Quick Reference Card -->
+      <div class="bg-gray-900/90 border border-gray-800 rounded-2xl p-4 flex flex-col gap-2.5 text-xs">
+        <h3 class="font-bold text-white flex items-center gap-2">
+          <span>🌐</span> Gazebo 3D World Preset
+        </h3>
+        <p class="text-gray-400 text-xs">
+          Select the world in <code class="text-sky-300 font-mono">docker/start_sim.sh</code> by exporting <code class="text-sky-300 font-mono">PX4_GZ_WORLD</code>:
+        </p>
+        <div class="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
+          <div class="p-2 bg-gray-950 rounded border border-gray-800 text-gray-300">
+            <strong class="text-white">default.sdf</strong>: Flat plane
+          </div>
+          <div class="p-2 bg-gray-950 rounded border border-gray-800 text-gray-300">
+            <strong class="text-white">windy.sdf</strong>: Wind gusts
+          </div>
+          <div class="p-2 bg-gray-950 rounded border border-gray-800 text-gray-300">
+            <strong class="text-white">walls.sdf</strong>: Obstacles
+          </div>
+          <div class="p-2 bg-gray-950 rounded border border-gray-800 text-gray-300">
+            <strong class="text-white">baylands.sdf</strong>: Hills/Water
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <script>
+    // --- Canvas & Simulation Engine ---
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+
+    let is3D = true;
+    let zoom = 35; // pixels per metre
+    let camOffset = { x: 0, y: 0 };
+    let simSpeed = 1;
+
+    // Drone 1 State (Leader)
+    const drone1 = {
+      id: 1,
+      x: 0.0,
+      y: 0.0,
+      z: 0.0, // NED: negative is up
+      targetX: 0.0,
+      targetY: 0.0,
+      targetZ: 0.0,
+      vx: 0.0,
+      vy: 0.0,
+      vz: 0.0,
+      yaw: 0.0,
+      armed: false,
+      color: '#38bdf8',
+      rotorAngle: 0,
+      trail: []
+    };
+
+    // Drone 2 State (Follower)
+    const drone2 = {
+      id: 2,
+      x: 0.0,
+      y: 2.0, // initial spawn at Gazebo 0,2
+      z: 0.0,
+      targetX: 0.0,
+      targetY: 2.0,
+      targetZ: 0.0,
+      vx: 0.0,
+      vy: 0.0,
+      vz: 0.0,
+      yaw: 0.0,
+      armed: false,
+      color: '#34d399',
+      rotorAngle: 0,
+      trail: [],
+      active: true
+    };
+
+    let swarmSpacing = [2.0, 0.0, 0.0]; // [dx, dy, dz] in leader NED frame
+    let isSwarmMode = false;
+    let isMissionRunning = false;
+    let missionIndex = 0;
+    let missionWaypoints = [
+      { x: 3.0, y: 0.0, z: -2.0 },
+      { x: 3.0, y: 3.0, z: -2.0 },
+      { x: 0.0, y: 3.0, z: -2.0 },
+      { x: 0.0, y: 0.0, z: -2.0 }
+    ];
+
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      canvas.width = rect.width;
+      canvas.height = rect.height;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // Render loop
+    function updatePhysics(dt) {
+      const step = dt * simSpeed;
+
+      // Update Drone 1 (Leader)
+      if (drone1.armed) {
+        const kp = 2.0;
+        const maxV = 2.5;
+
+        const ex = drone1.targetX - drone1.x;
+        const ey = drone1.targetY - drone1.y;
+        const ez = drone1.targetZ - drone1.z;
+
+        drone1.vx = Math.max(-maxV, Math.min(maxV, ex * kp));
+        drone1.vy = Math.max(-maxV, Math.min(maxV, ey * kp));
+        drone1.vz = Math.max(-maxV, Math.min(maxV, ez * kp));
+
+        drone1.x += drone1.vx * step;
+        drone1.y += drone1.vy * step;
+        drone1.z += drone1.vz * step;
+        drone1.rotorAngle += 25 * step;
+
+        if (drone1.z > 0) drone1.z = 0;
+
+        // Waypoint progress in mission
+        if (isMissionRunning && missionWaypoints.length > 0) {
+          const currentTarget = missionWaypoints[missionIndex];
+          const distH = Math.hypot(currentTarget.x - drone1.x, currentTarget.y - drone1.y);
+          const distV = Math.abs(currentTarget.z - drone1.z);
+
+          if (distH < 0.35 && distV < 0.3) {
+            missionIndex++;
+            if (missionIndex >= missionWaypoints.length) {
+              isMissionRunning = false;
+              document.getElementById('phase-pill').innerText = 'Holding';
+              document.getElementById('phase-pill').className = 'text-amber-400 font-semibold uppercase';
+              logRos2Command('# Mission Waypoints Completed! Holding position.');
+            } else {
+              setDroneTarget(drone1, missionWaypoints[missionIndex].x, missionWaypoints[missionIndex].y, missionWaypoints[missionIndex].z);
+            }
+          }
+        }
+
+        // Trail history
+        if (Math.abs(drone1.vx) > 0.05 || Math.abs(drone1.vy) > 0.05) {
+          drone1.trail.push({ x: drone1.x, y: drone1.y, z: drone1.z });
+          if (drone1.trail.length > 120) drone1.trail.shift();
+        }
+      }
+
+      // Update Drone 2 (Follower in Swarm Mode)
+      if (drone2.active && drone2.armed) {
+        if (isSwarmMode) {
+          // Leader position + spacing offset
+          drone2.targetX = drone1.x + swarmSpacing[0];
+          drone2.targetY = drone1.y + swarmSpacing[1];
+          drone2.targetZ = drone1.z + swarmSpacing[2];
+        }
+
+        const kp = 2.2;
+        const maxV = 2.8;
+        const ex2 = drone2.targetX - drone2.x;
+        const ey2 = drone2.targetY - drone2.y;
+        const ez2 = drone2.targetZ - drone2.z;
+
+        drone2.vx = Math.max(-maxV, Math.min(maxV, ex2 * kp));
+        drone2.vy = Math.max(-maxV, Math.min(maxV, ey2 * kp));
+        drone2.vz = Math.max(-maxV, Math.min(maxV, ez2 * kp));
+
+        drone2.x += drone2.vx * step;
+        drone2.y += drone2.vy * step;
+        drone2.z += drone2.vz * step;
+        drone2.rotorAngle += 25 * step;
+        if (drone2.z > 0) drone2.z = 0;
+
+        if (Math.abs(drone2.vx) > 0.05 || Math.abs(drone2.vy) > 0.05) {
+          drone2.trail.push({ x: drone2.x, y: drone2.y, z: drone2.z });
+          if (drone2.trail.length > 120) drone2.trail.shift();
+        }
+      }
+    }
+
+    // World to Screen Projection
+    function toScreen(x, y, z) {
+      const cx = canvas.width / 2 + camOffset.x;
+      const cy = canvas.height / 2 + camOffset.y;
+
+      if (!is3D) {
+        // Top-down 2D Radar View (NED: x is North/Up, y is East/Right)
+        return {
+          sx: cx + y * zoom,
+          sy: cy - x * zoom
+        };
+      } else {
+        // Isometric 3D Projection
+        const isoX = (y - x) * 0.866;
+        const isoY = (y + x) * 0.5 + z; // z is negative up
+        return {
+          sx: cx + isoX * zoom,
+          sy: cy + isoY * zoom
+        };
+      }
+    }
+
+    function drawGrid() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Background grid lines
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1;
+
+      const gridSize = 10;
+      for (let i = -gridSize; i <= gridSize; i++) {
+        const p1 = toScreen(-gridSize, i, 0);
+        const p2 = toScreen(gridSize, i, 0);
+        ctx.beginPath();
+        ctx.moveTo(p1.sx, p1.sy);
+        ctx.lineTo(p2.sx, p2.sy);
+        ctx.stroke();
+
+        const q1 = toScreen(i, -gridSize, 0);
+        const q2 = toScreen(i, gridSize, 0);
+        ctx.beginPath();
+        ctx.moveTo(q1.sx, q1.sy);
+        ctx.lineTo(q2.sx, q2.sy);
+        ctx.stroke();
+      }
+
+      // Coordinate Origin & Axes
+      const origin = toScreen(0, 0, 0);
+      const north = toScreen(2, 0, 0);
+      const east = toScreen(0, 2, 0);
+
+      // North Axis (+X, Red)
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(origin.sx, origin.sy);
+      ctx.lineTo(north.sx, north.sy);
+      ctx.stroke();
+
+      // East Axis (+Y, Green)
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(origin.sx, origin.sy);
+      ctx.lineTo(east.sx, east.sy);
+      ctx.stroke();
+
+      // Compass labels
+      ctx.fillStyle = '#ef4444';
+      ctx.font = '10px monospace';
+      ctx.fillText('+N', north.sx + 4, north.sy);
+      ctx.fillStyle = '#10b981';
+      ctx.fillText('+E', east.sx + 4, east.sy);
+    }
+
+    function drawWaypoints() {
+      if (missionWaypoints.length === 0) return;
+
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
+      ctx.beginPath();
+
+      const start = toScreen(drone1.x, drone1.y, drone1.z);
+      ctx.moveTo(start.sx, start.sy);
+
+      missionWaypoints.forEach((wp, idx) => {
+        const pt = toScreen(wp.x, wp.y, wp.z);
+        ctx.lineTo(pt.sx, pt.sy);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Draw WP markers
+      missionWaypoints.forEach((wp, idx) => {
+        const pt = toScreen(wp.x, wp.y, wp.z);
+        const isCurrent = isMissionRunning && idx === missionIndex;
+
+        // Shadow on ground
+        if (is3D) {
+          const gnd = toScreen(wp.x, wp.y, 0);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+          ctx.beginPath();
+          ctx.arc(gnd.sx, gnd.sy, 4, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+          ctx.beginPath();
+          ctx.moveTo(gnd.sx, gnd.sy);
+          ctx.lineTo(pt.sx, pt.sy);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = isCurrent ? '#38bdf8' : '#64748b';
+        ctx.beginPath();
+        ctx.arc(pt.sx, pt.sy, isCurrent ? 7 : 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '9px sans-serif';
+        ctx.fillText(`WP${idx + 1}`, pt.sx + 8, pt.sy + 3);
+      });
+    }
+
+    function drawDrone(d) {
+      const pos = toScreen(d.x, d.y, d.z);
+
+      // Trail
+      if (d.trail.length > 1) {
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = d.color === '#38bdf8' ? 'rgba(56, 189, 248, 0.3)' : 'rgba(52, 211, 153, 0.3)';
+        ctx.beginPath();
+        d.trail.forEach((t, i) => {
+          const tp = toScreen(t.x, t.y, t.z);
+          if (i === 0) ctx.moveTo(tp.sx, tp.sy);
+          else ctx.lineTo(tp.sx, tp.sy);
+        });
+        ctx.stroke();
+      }
+
+      // Ground Shadow Projection (in 3D)
+      if (is3D && d.z < 0) {
+        const shadow = toScreen(d.x, d.y, 0);
+        const shadowRadius = Math.max(3, 12 + d.z * 1.5);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(shadow.sx, shadow.sy, shadowRadius * 1.2, shadowRadius * 0.7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Stalk line to ground
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(shadow.sx, shadow.sy);
+        ctx.lineTo(pos.sx, pos.sy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Drone Body (X-frame quadcopter)
+      const armLen = 14;
+      ctx.save();
+      ctx.translate(pos.sx, pos.sy);
+
+      // Arms
+      ctx.strokeStyle = d.armed ? d.color : '#6b7280';
+      ctx.lineWidth = 2.5;
+
+      ctx.beginPath();
+      ctx.moveTo(-armLen, -armLen * 0.6);
+      ctx.lineTo(armLen, armLen * 0.6);
+      ctx.moveTo(-armLen, armLen * 0.6);
+      ctx.lineTo(armLen, -armLen * 0.6);
+      ctx.stroke();
+
+      // Center Hub
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(0, 0, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = d.color;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Rotors
+      const rotorRadius = 6;
+      const motors = [
+        { x: -armLen, y: -armLen * 0.6 },
+        { x: armLen, y: armLen * 0.6 },
+        { x: -armLen, y: armLen * 0.6 },
+        { x: armLen, y: -armLen * 0.6 }
+      ];
+
+      motors.forEach(m => {
+        ctx.strokeStyle = d.armed ? 'rgba(255, 255, 255, 0.7)' : 'rgba(156, 163, 175, 0.4)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, rotorRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (d.armed) {
+          // Spinning prop line
+          const px = Math.cos(d.rotorAngle) * rotorRadius;
+          const py = Math.sin(d.rotorAngle) * rotorRadius;
+          ctx.beginPath();
+          ctx.moveTo(m.x - px, m.y - py);
+          ctx.lineTo(m.x + px, m.y + py);
+          ctx.stroke();
+        }
+      });
+
+      // Drone Label
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.fillText(`D${d.id}`, -6, -12);
+
+      ctx.restore();
+    }
+
+    let lastTime = performance.now();
+    function animate(now) {
+      const dt = Math.min((now - lastTime) / 1000, 0.1);
+      lastTime = now;
+
+      updatePhysics(dt);
+
+      drawGrid();
+      drawWaypoints();
+      if (drone2.active) drawDrone(drone2);
+      drawDrone(drone1);
+
+      updateHud();
+      requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+
+    function updateHud() {
+      const alt1 = (-drone1.z).toFixed(2);
+      document.getElementById('hud-alt-1').innerText = `${alt1} m`;
+      document.getElementById('hud-pos-1').innerText = `${drone1.x.toFixed(2)}, ${drone1.y.toFixed(2)} m`;
+      const spd1 = Math.hypot(drone1.vx, drone1.vy, drone1.vz).toFixed(2);
+      document.getElementById('hud-vel-1').innerText = `${spd1} m/s`;
+
+      if (isSwarmMode && drone2.active) {
+        document.getElementById('hud-pos-2').innerText = `${drone2.x.toFixed(2)}, ${drone2.y.toFixed(2)} m (Alt ${(-drone2.z).toFixed(2)}m)`;
+      }
+    }
+
+    // --- User Actions & Controls ---
+    function setDroneTarget(d, x, y, z) {
+      d.targetX = x;
+      d.targetY = y;
+      d.targetZ = z;
+    }
+
+    function logRos2Command(cmd) {
+      document.getElementById('ros2-cmd-preview').innerText = cmd;
+    }
+
+    // Arm Button
+    const btnArm = document.getElementById('btn-arm');
+    btnArm.addEventListener('click', () => {
+      drone1.armed = !drone1.armed;
+      if (isSwarmMode) drone2.armed = drone1.armed;
+
+      document.getElementById('arm-dot').className = drone1.armed ? 'w-2 h-2 rounded-full bg-emerald-500' : 'w-2 h-2 rounded-full bg-red-500';
+      document.getElementById('arm-text').innerText = drone1.armed ? 'Disarm Drone' : 'Arm Drone';
+      document.getElementById('phase-pill').innerText = drone1.armed ? 'Armed' : 'Standby';
+
+      logRos2Command(`ros2 service call /drone_control_server/arm drone_control_interfaces/srv/Arm "{arm: ${drone1.armed}}"`);
+    });
+
+    // Takeoff Button
+    document.getElementById('btn-takeoff').addEventListener('click', () => {
+      const alt = parseFloat(document.getElementById('alt-slider').value);
+      drone1.armed = true;
+      setDroneTarget(drone1, drone1.x, drone1.y, -alt);
+
+      if (isSwarmMode) {
+        drone2.armed = true;
+        setDroneTarget(drone2, drone1.x + swarmSpacing[0], drone1.y + swarmSpacing[1], -alt);
+      }
+
+      document.getElementById('phase-pill').innerText = 'Climbing';
+      document.getElementById('phase-pill').className = 'text-sky-400 font-semibold uppercase';
+      logRos2Command(`ros2 service call /drone_control_server/takeoff drone_control_interfaces/srv/Takeoff "{altitude: ${alt.toFixed(1)}}"`);
+    });
+
+    // Hold Button
+    document.getElementById('btn-hold').addEventListener('click', () => {
+      isMissionRunning = false;
+      setDroneTarget(drone1, drone1.x, drone1.y, drone1.z);
+      if (isSwarmMode) setDroneTarget(drone2, drone2.x, drone2.y, drone2.z);
+
+      document.getElementById('phase-pill').innerText = 'Hovering';
+      document.getElementById('phase-pill').className = 'text-amber-400 font-semibold uppercase';
+      logRos2Command(`ros2 service call /drone_control_server/hold drone_control_interfaces/srv/Hold "{}"`);
+    });
+
+    // Land Button
+    document.getElementById('btn-land').addEventListener('click', () => {
+      isMissionRunning = false;
+      setDroneTarget(drone1, drone1.x, drone1.y, 0.0);
+      if (isSwarmMode) setDroneTarget(drone2, drone2.x, drone2.y, 0.0);
+
+      document.getElementById('phase-pill').innerText = 'Landing';
+      document.getElementById('phase-pill').className = 'text-emerald-400 font-semibold uppercase';
+      logRos2Command(`ros2 service call /drone_control_server/land drone_control_interfaces/srv/Land "{}"`);
+    });
+
+    // Reset Button
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      isMissionRunning = false;
+      drone1.armed = false;
+      drone1.x = 0; drone1.y = 0; drone1.z = 0;
+      drone1.vx = 0; drone1.vy = 0; drone1.vz = 0;
+      drone1.targetX = 0; drone1.targetY = 0; drone1.targetZ = 0;
+      drone1.trail = [];
+
+      drone2.armed = false;
+      drone2.x = 0; drone2.y = 2; drone2.z = 0;
+      drone2.vx = 0; drone2.vy = 0; drone2.vz = 0;
+      drone2.targetX = 0; drone2.targetY = 2; drone2.targetZ = 0;
+      drone2.trail = [];
+
+      document.getElementById('phase-pill').innerText = 'Standby';
+      document.getElementById('phase-pill').className = 'text-gray-400 font-semibold uppercase';
+      logRos2Command('# Simulation reset to initial home positions.');
+    });
+
+    // Altitude Slider
+    const altSlider = document.getElementById('alt-slider');
+    altSlider.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      document.getElementById('alt-val').innerText = `${val.toFixed(1)}m`;
+      if (drone1.armed && !isMissionRunning) {
+        setDroneTarget(drone1, drone1.targetX, drone1.targetY, -val);
+        logRos2Command(`ros2 service call /drone_control_server/goto drone_control_interfaces/srv/GoTo "{x: ${drone1.targetX.toFixed(2)}, y: ${drone1.targetY.toFixed(2)}, z: ${(-val).toFixed(2)}}"`);
+      }
+    });
+
+    // Toggle 3D / 2D
+    const btnView = document.getElementById('view-mode-btn');
+    btnView.addEventListener('click', () => {
+      is3D = !is3D;
+      document.getElementById('view-text').innerText = is3D ? '3D Isometric View' : '2D Top-Down View';
+      document.getElementById('view-icon').innerText = is3D ? '◰' : '☉';
+    });
+
+    // Zoom Buttons
+    document.getElementById('zoom-in').addEventListener('click', () => zoom = Math.min(zoom * 1.25, 80));
+    document.getElementById('zoom-out').addEventListener('click', () => zoom = Math.max(zoom * 0.8, 15));
+    document.getElementById('reset-cam').addEventListener('click', () => {
+      zoom = 35;
+      camOffset = { x: 0, y: 0 };
+    });
+
+    // Sim Speed
+    document.getElementById('speed-1x').addEventListener('click', (e) => {
+      simSpeed = 1;
+      e.target.className = 'px-2 py-0.5 rounded bg-blue-600 text-white font-mono text-xs';
+      document.getElementById('speed-2x').className = 'px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 font-mono text-xs';
+    });
+    document.getElementById('speed-2x').addEventListener('click', (e) => {
+      simSpeed = 2;
+      e.target.className = 'px-2 py-0.5 rounded bg-blue-600 text-white font-mono text-xs';
+      document.getElementById('speed-1x').className = 'px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 font-mono text-xs';
+    });
+
+    // --- Scenario Switching ---
+    function renderWaypointList() {
+      const container = document.getElementById('waypoint-list');
+      container.innerHTML = '';
+      missionWaypoints.forEach((wp, idx) => {
+        const div = document.createElement('div');
+        div.className = 'flex items-center justify-between p-1.5 rounded bg-gray-950/80 border border-gray-800 text-gray-300 font-mono text-[11px]';
+        div.innerHTML = `
+          <span>WP${idx + 1}: (${wp.x.toFixed(1)}, ${wp.y.toFixed(1)}, ${wp.z.toFixed(1)})</span>
+          <button class="text-gray-500 hover:text-red-400 text-xs px-1" onclick="removeWp(${idx})">×</button>
+        `;
+        container.appendChild(div);
+      });
+    }
+    window.removeWp = function(index) {
+      missionWaypoints.splice(index, 1);
+      renderWaypointList();
+    };
+
+    document.getElementById('btn-clear-wps').addEventListener('click', () => {
+      missionWaypoints = [];
+      renderWaypointList();
+    });
+
+    function setScenario(type) {
+      document.querySelectorAll('.scenario-btn').forEach(b => {
+        b.className = 'scenario-btn p-3 rounded-xl border border-gray-800 bg-gray-950 text-left hover:border-gray-700 transition flex flex-col gap-1';
+      });
+
+      if (type === 'square') {
+        document.getElementById('scen-square').className = 'scenario-btn p-3 rounded-xl border border-blue-500/50 bg-blue-950/40 text-left transition flex flex-col gap-1 active-scenario';
+        isSwarmMode = false;
+        drone2.active = false;
+        missionWaypoints = [
+          { x: 3.0, y: 0.0, z: -2.0 },
+          { x: 3.0, y: 3.0, z: -2.0 },
+          { x: 0.0, y: 3.0, z: -2.0 },
+          { x: 0.0, y: 0.0, z: -2.0 }
+        ];
+        logRos2Command('# Loaded 3x3m Square Survey Scenario (Milestone 2 single drone)');
+      } else if (type === 'swarm') {
+        document.getElementById('scen-swarm').className = 'scenario-btn p-3 rounded-xl border border-emerald-500/50 bg-emerald-950/40 text-left transition flex flex-col gap-1 active-scenario';
+        isSwarmMode = true;
+        drone2.active = true;
+        missionWaypoints = [
+          { x: 3.0, y: 0.0, z: -2.0 },
+          { x: 3.0, y: 3.0, z: -2.0 },
+          { x: 0.0, y: 3.0, z: -2.0 },
+          { x: 0.0, y: 0.0, z: -2.0 }
+        ];
+        logRos2Command('# Loaded Two-Drone Swarm Leader-Follower Scenario (Milestone 4)\n# Trigger with: ros2 topic pub /drone_coordinator/swarm_coordinator/start std_msgs/msg/Empty "{}" -1');
+      } else if (type === 'figure8') {
+        document.getElementById('scen-figure8').className = 'scenario-btn p-3 rounded-xl border border-purple-500/50 bg-purple-950/40 text-left transition flex flex-col gap-1 active-scenario';
+        isSwarmMode = false;
+        drone2.active = false;
+        missionWaypoints = [
+          { x: 2.0, y: 2.0, z: -2.5 },
+          { x: 4.0, y: 0.0, z: -2.5 },
+          { x: 2.0, y: -2.0, z: -2.5 },
+          { x: 0.0, y: 0.0, z: -2.5 },
+          { x: -2.0, y: 2.0, z: -2.5 },
+          { x: -4.0, y: 0.0, z: -2.5 },
+          { x: -2.0, y: -2.0, z: -2.5 },
+          { x: 0.0, y: 0.0, z: -2.5 }
+        ];
+        logRos2Command('# Loaded Continuous Figure-8 Loop Scenario');
+      } else if (type === 'custom') {
+        document.getElementById('scen-custom').className = 'scenario-btn p-3 rounded-xl border border-amber-500/50 bg-amber-950/40 text-left transition flex flex-col gap-1 active-scenario';
+        isSwarmMode = false;
+        drone2.active = false;
+        missionWaypoints = [];
+        logRos2Command('# Custom Mode: Click anywhere on the canvas grid to place waypoints!');
+      }
+
+      renderWaypointList();
+    }
+
+    document.getElementById('scen-square').addEventListener('click', () => setScenario('square'));
+    document.getElementById('scen-swarm').addEventListener('click', () => setScenario('swarm'));
+    document.getElementById('scen-figure8').addEventListener('click', () => setScenario('figure8'));
+    document.getElementById('scen-custom').addEventListener('click', () => setScenario('custom'));
+    renderWaypointList();
+
+    // Spacing inputs
+    ['spacing-x', 'spacing-y', 'spacing-z'].forEach(id => {
+      document.getElementById(id).addEventListener('input', () => {
+        swarmSpacing = [
+          parseFloat(document.getElementById('spacing-x').value) || 0,
+          parseFloat(document.getElementById('spacing-y').value) || 0,
+          parseFloat(document.getElementById('spacing-z').value) || 0
+        ];
+      });
+    });
+
+    // Execute Mission Button
+    document.getElementById('btn-run-mission').addEventListener('click', () => {
+      if (missionWaypoints.length === 0) return;
+
+      drone1.armed = true;
+      if (isSwarmMode) drone2.armed = true;
+
+      missionIndex = 0;
+      isMissionRunning = true;
+      document.getElementById('phase-pill').innerText = 'Following WPs';
+      document.getElementById('phase-pill').className = 'text-blue-400 font-semibold uppercase';
+
+      const firstWp = missionWaypoints[0];
+      setDroneTarget(drone1, firstWp.x, firstWp.y, firstWp.z);
+
+      logRos2Command(`ros2 service call /drone_control_server/goto drone_control_interfaces/srv/GoTo "{x: ${firstWp.x.toFixed(2)}, y: ${firstWp.y.toFixed(2)}, z: ${firstWp.z.toFixed(2)}}"`);
+    });
+
+    // Click canvas to add waypoint or command GoTo
+    canvas.addEventListener('click', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+
+      const cx = canvas.width / 2 + camOffset.x;
+      const cy = canvas.height / 2 + camOffset.y;
+
+      let worldX, worldY;
+      if (!is3D) {
+        worldY = (mouseX - cx) / zoom;
+        worldX = -(mouseY - cy) / zoom;
+      } else {
+        // Approximate inverse for 3D isometric plane z=0
+        const dx = (mouseX - cx) / zoom;
+        const dy = (mouseY - cy) / zoom;
+        worldY = (dy / 0.5 + dx / 0.866) / 2;
+        worldX = (dy / 0.5 - dx / 0.866) / 2;
+      }
+
+      const alt = parseFloat(document.getElementById('alt-slider').value);
+      const newWp = { x: parseFloat(worldX.toFixed(2)), y: parseFloat(worldY.toFixed(2)), z: -alt };
+
+      if (!drone1.armed) {
+        missionWaypoints.push(newWp);
+        renderWaypointList();
+        logRos2Command(`# Added Waypoint: (${newWp.x}, ${newWp.y}, ${newWp.z})`);
+      } else {
+        setDroneTarget(drone1, newWp.x, newWp.y, newWp.z);
+        logRos2Command(`ros2 service call /drone_control_server/goto drone_control_interfaces/srv/GoTo "{x: ${newWp.x}, y: ${newWp.y}, z: ${newWp.z}}"`);
+      }
+    });
+  </script>
+</body>
+</html>
