@@ -2,7 +2,7 @@
 
 - **Research Title:** Communication-Aware Cooperative Exploration in Multi-UAV Swarms Using Reinforcement Learning
 - **Mode:** Simulation-based (Ubuntu + Docker `drone-sim:jazzy` + ROS 2 Jazzy + PX4 SITL + Gazebo Harmonic)
-- **Last Updated:** 2026-12-06
+- **Last Updated:** 2026-12-07
 
 ## Current Baseline State
 - **Working Simulation Stack:**
@@ -57,3 +57,11 @@
     1. Quick Week 5 patch: add explicit message latency/delay queue to `marl_env/comm.py` & `marl_env/env.py` (to match subtitle *"Network Connectivity, Latency and Packet Loss"*).
     2. Week 9: implement PPO/MAPPO training pipeline (naive MAPPO vs. communication-aware MAPPO) and compare against `Random`, `Frontier (naive)`, and `Frontier (comm-aware)` across multi-seed scenarios, saving CSVs & plots to `results/`.
     3. Wire autonomous explorer/trained policy runner into `swarm_control` for Gazebo validation.
+- `2026-12-07` (`agy`, Gazebo GPU/Ogre2 Fix, Hexacopter X FLU/FRD Frame Fix & 5 Project Research Maps):
+  - **Fixed Gazebo GUI rendering & timeouts (`sim.sh`, `docker/start_sim*.sh`, `docker/docker-compose.yml`, `px4-rc.gzsim`):**
+    - Enabled Intel hardware GPU acceleration (`/dev/dri` + `ogre2` on `Mesa Intel(R) Graphics (RPL-P)` OpenGL 4.6), removing forced `llvmpipe`/`ogre` (kept `SW_RENDER=1` fallback).
+    - Persisted Gazebo Fuel cache to `$HOME/.gz/fuel:/root/.gz/fuel:rw` (preserving 426 MB `baylands` + `coast water` cache), replaced blind `sleep 12` with dynamic `/world/<w>/scene/info` readiness polling, increased `px4-rc.gzsim` timeout to `PX4_GZ_WAIT_ATTEMPTS:-120`, and fixed `XDG_RUNTIME_DIR=/tmp/runtime-root` Qt ownership warning.
+  - **Fixed Hexacopter X frame (`PX4-Autopilot/Tools/simulation/gz/models/hex_x/model.sdf`, `4022_gz_hex_x`):**
+    - Fixed inverted Y-axis on all 6 rotors/arms/motors (converted PX4 FRD `(PX, PY)` properly to Gazebo FLU `(PX, -PY)` with exact `0.433`/`0.25`/`0.50 m` hexagon geometry), updated inertia (`2.4 kg`, `ixx/iyy=0.048`, `izz=0.090`), added wide 4-strut landing gear + GPS mast, and auto-syncs `4022_gz_hex_x` & `px4-rc.gzsim` into `build/px4_sitl_default/etc/` with MD5-based EEPROM reset.
+  - **Added 5 purpose-built research SDF maps (`worlds/*.sdf`):** `urban_blocks`, `disaster_sar`, `warehouse_corridors`, `comm_relay_canyon`, `open_field_obstacles` (all 40×40 m, offline, 1:1 `exploration_map` + `marl_env.GridMap` parity), wired into `sim.sh`, `scripts/desktop_launcher.sh`, and `tests/test_marl_env.py` (**7/7 pytest passed**).
+  - **Verified live with hardware GPU GUI:** `urban_blocks` (`2s` world boot, `1764` obstacle cells, `hex_x_0` stable hover at `z=-2.49 m`, roll `-0.09°`, pitch `-0.03°`, flew cleanly to `world_ned=(4.98, 1.98, -2.49)`) and `baylands` (`4s` cached boot, full PBR grass/asphalt, all 3 drones spawned cleanly). Torn down cleanly via `./sim.sh down`.

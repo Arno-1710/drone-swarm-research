@@ -8,6 +8,8 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PX4_DIR="${PX4_DIR:-$HOME/PX4-Autopilot}"
 WORLDS_DIR="$PX4_DIR/Tools/simulation/gz/worlds"
+CUSTOM_WORLDS_DIR="$REPO_DIR/worlds"
+GZ_FUEL_DIR="${GZ_FUEL_DIR:-$HOME/.gz/fuel}"
 IMAGE="drone-sim:jazzy"
 NAME="drone-sim"
 
@@ -39,50 +41,66 @@ Utilities:
 
 Environment overrides:
   HEADLESS=1            run Gazebo without GUI window (faster, CI/testing)
+  SW_RENDER=1           force CPU software rendering (llvmpipe + ogre) if GPU fails
   N_UAV=3               number of UAVs for research mode
-  PX4_GZ_WORLD=forest   built-in Gazebo world/background
+  PX4_GZ_WORLD=urban_blocks  Gazebo world/background (see './sim.sh worlds')
   LEADER_MODEL=gz_hex_x leader airframe (inst 0; default: gz_hex_x)
   FOLLOWER_MODEL=gz_x500 follower airframe (inst >=1; default: gz_x500)
   PX4_SIM_MODEL=...     override all UAVs to one model (gz_x500, gz_x500_lidar_2d, gz_hex_x)
 EOF
 }
 
+# --- sync project custom SDF worlds into PX4's gz/worlds directory -----------
+sync_custom_worlds() {
+    if [[ -d "$CUSTOM_WORLDS_DIR" && -d "$WORLDS_DIR" ]]; then
+        cp -u "$CUSTOM_WORLDS_DIR"/*.sdf "$WORLDS_DIR"/ 2>/dev/null || true
+    fi
+}
+
 # --- world discovery & validation -------------------------------------------
 list_worlds() {
+    sync_custom_worlds
     if [[ ! -d "$WORLDS_DIR" ]]; then
         echo "ERROR: PX4 worlds directory not found: $WORLDS_DIR" >&2
         exit 1
     fi
-    echo "Built-in Gazebo worlds ($WORLDS_DIR):"
+    echo "Gazebo worlds ($WORLDS_DIR + $CUSTOM_WORLDS_DIR):"
     local w desc
     while IFS= read -r w; do
         case "$w" in
-            default)         desc="open flat ground (baseline)" ;;
-            walls)           desc="walled obstacle course (indoor/urban exploration)" ;;
-            forest)          desc="dense tree canopy (cluttered outdoor exploration)" ;;
-            baylands)        desc="large outdoor park terrain (long-range / comm testing)" ;;
-            lawn)            desc="grassy outdoor field" ;;
-            windy)           desc="open terrain with wind disturbance" ;;
-            ridge)           desc="hilly ridge terrain (elevation / line-of-sight)" ;;
-            aruco)           desc="ArUco marker landing pad" ;;
-            moving_platform) desc="dynamic moving landing platform" ;;
-            rover)           desc="ground rover environment" ;;
-            kthspacelab)     desc="indoor space lab arena" ;;
-            kth_marinarium)  desc="aquatic / basin environment" ;;
-            underwater)      desc="underwater environment" ;;
-            frictionless)    desc="frictionless surface testbed" ;;
-            *)               desc="built-in PX4 Gazebo world" ;;
+            urban_blocks)        desc="[PROJECT] city blocks & street canyons (NLOS RF shadowing)" ;;
+            disaster_sar)        desc="[PROJECT] collapsed ruins & debris (search-and-rescue)" ;;
+            warehouse_corridors) desc="[PROJECT] enclosed warehouse aisles (tight corridors & relay)" ;;
+            comm_relay_canyon)   desc="[PROJECT] dual-chamber RF canyon (multi-hop relay benchmark)" ;;
+            open_field_obstacles) desc="[PROJECT] 40x40m field with scattered towers (baseline)" ;;
+            default)             desc="open flat ground (baseline)" ;;
+            walls)               desc="walled obstacle course (indoor/urban exploration)" ;;
+            forest)              desc="dense tree canopy (cluttered outdoor exploration)" ;;
+            baylands)            desc="large outdoor park terrain (long-range / comm testing)" ;;
+            lawn)                desc="grassy outdoor field" ;;
+            windy)               desc="open terrain with wind disturbance" ;;
+            ridge)               desc="hilly ridge terrain (elevation / line-of-sight)" ;;
+            aruco)               desc="ArUco marker landing pad" ;;
+            moving_platform)     desc="dynamic moving landing platform" ;;
+            rover)               desc="ground rover environment" ;;
+            kthspacelab)         desc="indoor space lab arena" ;;
+            kth_marinarium)      desc="aquatic / basin environment" ;;
+            underwater)          desc="underwater environment" ;;
+            frictionless)        desc="frictionless surface testbed" ;;
+            *)                   desc="Gazebo world" ;;
         esac
-        printf "  %-18s %s\n" "$w" "$desc"
+        printf "  %-22s %s\n" "$w" "$desc"
     done < <(ls -1 "$WORLDS_DIR"/*.sdf 2>/dev/null | xargs -n1 basename | sed 's/\.sdf$//' | sort)
     echo ""
     echo "Examples:"
-    echo "  ./sim.sh research forest 3          # 3 UAVs in forest (GUI)"
-    echo "  ./sim.sh research baylands 4        # 4 UAVs in baylands (GUI)"
-    echo "  HEADLESS=1 ./sim.sh research walls  # 3 UAVs in walls (headless)"
+    echo "  ./sim.sh research urban_blocks 3       # 3 UAVs in urban RF shadowing map"
+    echo "  ./sim.sh research comm_relay_canyon 3  # 3 UAVs in dual-chamber relay map"
+    echo "  ./sim.sh research baylands 3           # 3 UAVs in baylands (cached Fuel)"
+    echo "  HEADLESS=1 ./sim.sh research walls     # 3 UAVs in walls (headless)"
 }
 
 validate_world() {
+    sync_custom_worlds
     local world="$1"
     if [[ ! -f "$WORLDS_DIR/${world}.sdf" ]]; then
         echo "ERROR: Unknown Gazebo world '$world'." >&2
@@ -112,21 +130,38 @@ ensure_image() {
 # --- common docker run flags ------------------------------------------------
 run_container() {
     docker rm -f "$NAME" >/dev/null 2>&1 || true
+    mkdir -p "$GZ_FUEL_DIR"
+    local -a gpu_flags=()
+    if [[ "${SW_RENDER:-0}" == "1" ]] || [[ ! -d /dev/dri ]]; then
+        gpu_flags+=(
+            -e LIBGL_ALWAYS_SOFTWARE=1
+            -e GALLIUM_DRIVER=llvmpipe
+            -e PX4_GZ_SIM_RENDER_ENGINE="${PX4_GZ_SIM_RENDER_ENGINE:-ogre}"
+            -e GZ_SIM_RENDER_ENGINE="${GZ_SIM_RENDER_ENGINE:-ogre}"
+        )
+        echo "==> Graphics: software rendering (llvmpipe + ogre)"
+    else
+        gpu_flags+=(
+            --device /dev/dri:/dev/dri
+            -e PX4_GZ_SIM_RENDER_ENGINE="${PX4_GZ_SIM_RENDER_ENGINE:-ogre2}"
+            -e GZ_SIM_RENDER_ENGINE="${GZ_SIM_RENDER_ENGINE:-ogre2}"
+        )
+        echo "==> Graphics: hardware GPU acceleration (/dev/dri + ${PX4_GZ_SIM_RENDER_ENGINE:-ogre2})"
+    fi
+
     docker run -d --name "$NAME" \
         --network host --privileged \
+        "${gpu_flags[@]}" \
         -e DISPLAY="${DISPLAY:-:0}" \
-        -e XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}" \
+        -e XDG_RUNTIME_DIR=/tmp/runtime-root \
         -e QT_QPA_PLATFORM=xcb \
-        -e LIBGL_ALWAYS_SOFTWARE=1 -e GALLIUM_DRIVER=llvmpipe \
-        -e PX4_GZ_SIM_RENDER_ENGINE=ogre \
-        -e GZ_SIM_RENDER_ENGINE=ogre \
         -v /tmp/.X11-unix:/tmp/.X11-unix:rw \
-        -v "${XDG_RUNTIME_DIR:-/run/user/1000}:/run/user/1000:rw" \
+        -v "$GZ_FUEL_DIR:/root/.gz/fuel:rw" \
         -v "$REPO_DIR":/workspace/drone-sim \
         -v "$PX4_DIR":/workspace/PX4-Autopilot \
         -w /workspace/drone-sim/docker \
-        "$IMAGE" bash -lc 'sleep infinity' >/dev/null
-    echo "==> Container '$NAME' up."
+        "$IMAGE" bash -lc 'mkdir -p /tmp/runtime-root && chmod 700 /tmp/runtime-root && exec sleep infinity' >/dev/null
+    echo "==> Container '$NAME' up (Fuel cache: $GZ_FUEL_DIR)."
 }
 
 # --- helper: ensure container is running ------------------------------------
@@ -154,12 +189,13 @@ case "${1:-}" in
         ;;
     single)
         WORLD="${2:-${PX4_GZ_WORLD:-default}}"
+        MODEL_VAL="${PX4_SIM_MODEL:-gz_x500}"
         validate_world "$WORLD"
         prep_gui; ensure_image; run_container
-        echo "==> Launching single-drone sim (world=$WORLD, headless=${HEADLESS:-0})..."
+        echo "==> Launching single-drone sim (model=$MODEL_VAL, world=$WORLD, headless=${HEADLESS:-0})..."
         echo "    (type: takeoff / x 1 / y 5 / z -2 / land ; Ctrl-C to stop)"
         docker exec -it "$NAME" bash -lc \
-            "source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && PX4_GZ_WORLD='$WORLD' HEADLESS='${HEADLESS:-}' ./start_sim.sh"
+            "source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && PX4_SIM_MODEL='$MODEL_VAL' PX4_GZ_WORLD='$WORLD' HEADLESS='${HEADLESS:-}' ./start_sim.sh"
         ;;
     swarm)
         WORLD="${2:-${PX4_GZ_WORLD:-default}}"

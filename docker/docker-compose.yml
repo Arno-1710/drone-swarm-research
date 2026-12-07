@@ -5,19 +5,20 @@ services:
       dockerfile: Dockerfile
     image: drone-sim:jazzy
     container_name: drone-sim
-    # Needed for Gazebo GUI + device access
+    # Needed for Gazebo GUI + GPU device access
     privileged: true
     network_mode: host
+    devices:
+      - /dev/dri:/dev/dri
     environment:
-      - DISPLAY=${DISPLAY}
-      - XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}
+      - DISPLAY=${DISPLAY:-:0}
+      - XDG_RUNTIME_DIR=/tmp/runtime-root
       - QT_QPA_PLATFORM=xcb          # force X11 (works via XWayland on the host)
-      # Software rendering (no GPU) — keeps Gazebo working on Intel UHD
-      - LIBGL_ALWAYS_SOFTWARE=1
-      - GALLIUM_DRIVER=llvmpipe
+      - PX4_GZ_SIM_RENDER_ENGINE=${PX4_GZ_SIM_RENDER_ENGINE:-ogre2}
+      - GZ_SIM_RENDER_ENGINE=${GZ_SIM_RENDER_ENGINE:-ogre2}
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw    # X socket for GUI
-      - ${XDG_RUNTIME_DIR}:${XDG_RUNTIME_DIR}:rw   # Wayland/X auth
+      - ${HOME}/.gz/fuel:/root/.gz/fuel:rw  # persistent Gazebo Fuel model cache
       - ../:/workspace/drone-sim:rw          # your repo (code)
       - ${PX4_DIR:-/home/os/PX4-Autopilot}:/workspace/PX4-Autopilot:rw
     working_dir: /workspace

@@ -19,7 +19,7 @@ This workspace (`/home/os/drone-sim`) is shared by **Antigravity (`agy`)** and *
 1. **Preserve the autopilot seam:** High-level swarm/RL/exploration nodes must talk only via `drone_control_interfaces` services and `/uav_N/*` topics. Never import `px4_msgs` outside `px4_interface.py`.
 2. **ROS 2 QoS:** PX4 `/fmu/out/*` and `/uav_N/{position,status}` use `ReliabilityPolicy.BEST_EFFORT` (`VOLATILE`). Subscribers must match `BEST_EFFORT`.
 3. **Coordinate frames:** `drone_control` uses local **NED** `(North, East, -Up)`. Gazebo spawns use **ENU** `(East, North, Up)`. Always convert `gz_pose_to_ned(gx, gy, gz) = (gy, gx, -gz)` and apply per-UAV `frame_offset` when coordinating multiple PX4 instances.
-4. **Software rendering in Docker:** No GPU; Gazebo runs with `LIBGL_ALWAYS_SOFTWARE=1` (`ogre`). Keep headless RL training separate from Gazebo, then evaluate trained policies in Gazebo.
+4. **GPU rendering in Docker:** `sim.sh` passes `/dev/dri` for Intel hardware GPU acceleration with `ogre2` (and persists `~/.gz/fuel`); pass `SW_RENDER=1` to fall back to `llvmpipe` + `ogre`. Keep headless RL training separate from Gazebo, then evaluate trained policies in Gazebo.
 
 ## Dual-Agent Cooperation Protocol (`agy` <-> `opencode`)
 - **Before starting major work:** Read `.ai-collab/HANDOFF.md` and (when continuing from the other tool) check the other agent's recent session via MCP (`opencode-bridge` in Antigravity, `antigravity-bridge` in OpenCode).

@@ -25,24 +25,29 @@ launch_gazebo() {
     fi
 
     world=$(zenity --list \
-        --title="Select Gazebo World (All 14 Built-In Backgrounds)" \
-        --text="Pick a Gazebo Harmonic world/environment:" \
-        --width=520 --height=480 \
+        --title="Select Gazebo World (Project Research Maps + Built-In Worlds)" \
+        --text="Pick a Gazebo Harmonic world/environment (Hardware GPU + Ogre2):" \
+        --width=600 --height=560 \
         --column="World" --column="Environment" \
-        "walls"           "Walled obstacle course (indoor/urban exploration)" \
-        "forest"          "Dense tree canopy (cluttered outdoor exploration)" \
-        "baylands"        "Large outdoor park terrain (long-range comm testing)" \
-        "default"         "Open flat ground (baseline)" \
-        "ridge"           "Hilly ridge terrain (elevation / line-of-sight)" \
-        "windy"           "Open terrain with wind disturbance" \
-        "lawn"            "Grassy outdoor field" \
-        "kthspacelab"     "Indoor space lab arena" \
-        "aruco"           "ArUco marker landing pad" \
-        "moving_platform" "Dynamic moving landing platform" \
-        "rover"           "Ground rover environment" \
-        "kth_marinarium"  "Aquatic / basin environment" \
-        "underwater"      "Underwater environment" \
-        "frictionless"    "Frictionless surface testbed" 2>/dev/null) || exit 0
+        "urban_blocks"         "[PROJECT] Urban city blocks & street canyons (NLOS RF shadowing)" \
+        "comm_relay_canyon"    "[PROJECT] Dual-chamber RF canyon (multi-hop relay benchmark)" \
+        "disaster_sar"         "[PROJECT] Collapsed ruins & debris (search-and-rescue)" \
+        "warehouse_corridors"  "[PROJECT] Enclosed warehouse aisles (tight corridors)" \
+        "open_field_obstacles" "[PROJECT] 40x40m open field with scattered towers (baseline)" \
+        "walls"                "Walled obstacle course (indoor/urban exploration)" \
+        "baylands"             "Large outdoor park terrain (long-range comm testing)" \
+        "forest"               "Dense tree canopy (cluttered outdoor exploration)" \
+        "default"              "Open flat ground (baseline)" \
+        "ridge"                "Hilly ridge terrain (elevation / line-of-sight)" \
+        "windy"                "Open terrain with wind disturbance" \
+        "lawn"                 "Grassy outdoor field" \
+        "kthspacelab"          "Indoor space lab arena" \
+        "aruco"                "ArUco marker landing pad" \
+        "moving_platform"      "Dynamic moving landing platform" \
+        "rover"                "Ground rover environment" \
+        "kth_marinarium"       "Aquatic / basin environment" \
+        "underwater"           "Underwater environment" \
+        "frictionless"         "Frictionless surface testbed" 2>/dev/null) || exit 0
 
     if [[ "$mode" == "research" ]]; then
         n_uav=$(zenity --scale \

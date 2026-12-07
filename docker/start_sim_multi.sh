@@ -36,8 +36,20 @@ PX4_BIN=$BUILD/bin/px4
 
 source "$ROS_SETUP"
 
-export PX4_GZ_SIM_RENDER_ENGINE=ogre
-export GZ_SIM_RENDER_ENGINE=ogre
+export PX4_GZ_SIM_RENDER_ENGINE="${PX4_GZ_SIM_RENDER_ENGINE:-ogre2}"
+export GZ_SIM_RENDER_ENGINE="${GZ_SIM_RENDER_ENGINE:-ogre2}"
+
+# Sync project custom SDF worlds into PX4's gz/worlds directory
+if [[ -d /workspace/drone-sim/worlds && -d "$PX4_DIR/Tools/simulation/gz/worlds" ]]; then
+    cp -u /workspace/drone-sim/worlds/*.sdf "$PX4_DIR/Tools/simulation/gz/worlds/" 2>/dev/null || true
+fi
+# Sync updated airframe & gzsim launch scripts into PX4 build etc (runs as root)
+if [[ -d "$BUILD/etc/init.d-posix/airframes" ]]; then
+    cp -u "$PX4_DIR/ROMFS/px4fmu_common/init.d-posix/airframes/4022_gz_hex_x" \
+        "$BUILD/etc/init.d-posix/airframes/4022_gz_hex_x" 2>/dev/null || true
+    cp -u "$PX4_DIR/ROMFS/px4fmu_common/init.d-posix/px4-rc.gzsim" \
+        "$BUILD/etc/init.d-posix/px4-rc.gzsim" 2>/dev/null || true
+fi
 
 # --- Flags & Research Config --------------------------------------------------
 SWARM=0
@@ -134,10 +146,15 @@ launch_instance() {
     autostart="${PX4_SYS_AUTOSTART:-$(autostart_for_model "$model")}"
 
     # Clear cached PX4 EEPROM params if this instance switched airframe models
-    # (prevents stale 4-rotor params lingering when switching to 6-rotor hex_x).
-    if [[ ! -f "$wdir/.last_model" ]] || [[ "$(cat "$wdir/.last_model" 2>/dev/null)" != "$model" ]]; then
+    # or if the airframe definition file was updated.
+    local af_sig="$model"
+    local af_file="$BUILD/etc/init.d-posix/airframes/${autostart}_${model}"
+    if [[ -f "$af_file" ]]; then
+        af_sig="${model}:$(md5sum "$af_file" | awk '{print $1}')"
+    fi
+    if [[ ! -f "$wdir/.last_model" ]] || [[ "$(cat "$wdir/.last_model" 2>/dev/null)" != "$af_sig" ]]; then
         rm -rf "$wdir/eeprom"
-        echo "$model" > "$wdir/.last_model"
+        echo "$af_sig" > "$wdir/.last_model"
     fi
 
     local -a env=(
@@ -163,10 +180,22 @@ launch_instance() {
         >"$wdir/out.log" 2>"$wdir/err.log" ) &
 }
 
-echo "==> [1/4] Launching $N_UAV PX4 instances into Gazebo world '$PX4_GZ_WORLD'..."
+echo "==> [1/4] Launching $N_UAV PX4 instances into Gazebo world '$PX4_GZ_WORLD' (render=${PX4_GZ_SIM_RENDER_ENGINE})..."
 launch_instance 0
-# Give instance 0 time to start the world before extra instances attach.
-sleep 12
+# Wait dynamically until Gazebo world is actually advertising /scene/info
+# (fast local worlds ready in ~3-5s; first-time Fuel downloads handled gracefully).
+echo "    Waiting for Gazebo world '$PX4_GZ_WORLD' to initialize..."
+GZ_WAIT=0
+while (( GZ_WAIT < 90 )); do
+    if GZ_IP=127.0.0.1 gz service -i --service "/world/${PX4_GZ_WORLD}/scene/info" 2>/dev/null | grep -q "Service providers"; then
+        echo "    Gazebo world '$PX4_GZ_WORLD' ready (${GZ_WAIT}s)."
+        break
+    fi
+    sleep 1
+    GZ_WAIT=$((GZ_WAIT + 1))
+done
+# Give instance 0 a brief moment to spawn the leader model before attaching followers.
+sleep 3
 for (( i=1; i<N_UAV; i++ )); do
     launch_instance "$i"
     sleep 2

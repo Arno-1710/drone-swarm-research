@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sdf version="1.9">
+  <!--
+    Project Research Map 2: Disaster Search-and-Rescue (disaster_sar)
+    Purpose: Cooperative SAR exploration over collapsed concrete structures & debris corridors.
+    Arena: 40x40 m ([-20, 20] x [-20, 20]), staging pad clear around (0..6, -1..3).
+  -->
+  <world name="disaster_sar">
+    <physics type="ode">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>250</real_time_update_rate>
+    </physics>
+    <gravity>0 0 -9.8</gravity>
+    <magnetic_field>6e-06 2.3e-05 -4.2e-05</magnetic_field>
+    <atmosphere type="adiabatic"/>
+    <scene>
+      <grid>false</grid>
+      <ambient>0.56 0.52 0.48 1</ambient>
+      <background>0.72 0.68 0.62 1</background>
+      <sky><clouds><speed>6</speed></clouds></sky>
+      <shadows>true</shadows>
+    </scene>
+    <light name="sunUTC" type="directional">
+      <pose>0 0 500 0 0 0</pose>
+      <cast_shadows>true</cast_shadows>
+      <intensity>1.05</intensity>
+      <direction>0.25 0.50 -0.82</direction>
+      <diffuse>0.96 0.90 0.80 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+      <attenuation><range>2000</range><linear>0</linear><constant>1</constant><quadratic>0</quadratic></attenuation>
+    </light>
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>47.397971057728974</latitude_deg>
+      <longitude_deg>8.546163739800146</longitude_deg>
+      <elevation>0</elevation>
+    </spherical_coordinates>
+
+    <!-- Dusty ground + staging pad + visual-only SAR target beacons -->
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>120 120</size></plane></geometry>
+          <surface><friction><ode/></friction></surface>
+        </collision>
+        <visual name="earth_base">
+          <geometry><plane><normal>0 0 1</normal><size>120 120</size></plane></geometry>
+          <material><ambient>0.44 0.39 0.33 1</ambient><diffuse>0.56 0.50 0.43 1</diffuse></material>
+        </visual>
+        <visual name="staging_pad">
+          <pose>2 1 0.008 0 0 0</pose>
+          <geometry><box><size>7 5 0.01</size></box></geometry>
+          <material><ambient>0.30 0.33 0.36 1</ambient><diffuse>0.38 0.42 0.46 1</diffuse></material>
+        </visual>
+        <!-- Visual-only SAR target markers (orange/red ground pads, zero collision) -->
+        <visual name="sar_target_nw">
+          <pose>-14 14 0.02 0 0 0</pose>
+          <geometry><cylinder><radius>1.0</radius><length>0.03</length></cylinder></geometry>
+          <material><ambient>0.9 0.15 0.1 1</ambient><diffuse>1.0 0.2 0.12 1</diffuse></material>
+        </visual>
+        <visual name="sar_target_ne">
+          <pose>15 14 0.02 0 0 0</pose>
+          <geometry><cylinder><radius>1.0</radius><length>0.03</length></cylinder></geometry>
+          <material><ambient>0.9 0.15 0.1 1</ambient><diffuse>1.0 0.2 0.12 1</diffuse></material>
+        </visual>
+        <visual name="sar_target_sw">
+          <pose>-15 -14 0.02 0 0 0</pose>
+          <geometry><cylinder><radius>1.0</radius><length>0.03</length></cylinder></geometry>
+          <material><ambient>0.9 0.15 0.1 1</ambient><diffuse>1.0 0.2 0.12 1</diffuse></material>
+        </visual>
+        <visual name="sar_target_se">
+          <pose>15 -15 0.02 0 0 0</pose>
+          <geometry><cylinder><radius>1.0</radius><length>0.03</length></cylinder></geometry>
+          <material><ambient>0.9 0.15 0.1 1</ambient><diffuse>1.0 0.2 0.12 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Collapsed concrete ruins (L-shapes & rubble blocks) -->
+    <model name="ruin_nw_a"><static>true</static><pose>-9 10 3.0 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>10 1.6 6</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>10 1.6 6</size></box></geometry>
+        <material><ambient>0.48 0.45 0.42 1</ambient><diffuse>0.62 0.59 0.55 1</diffuse></material></visual>
+    </link></model>
+    <model name="ruin_nw_b"><static>true</static><pose>-14 5 2.5 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>1.6 9 5</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>1.6 9 5</size></box></geometry>
+        <material><ambient>0.46 0.44 0.41 1</ambient><diffuse>0.60 0.57 0.53 1</diffuse></material></visual>
+    </link></model>
+
+    <model name="ruin_ne_a"><static>true</static><pose>10 11 3.5 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>1.6 10 7</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>1.6 10 7</size></box></geometry>
+        <material><ambient>0.50 0.47 0.43 1</ambient><diffuse>0.65 0.62 0.57 1</diffuse></material></visual>
+    </link></model>
+    <model name="ruin_ne_b"><static>true</static><pose>14 6 2.0 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>7 2.2 4</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>7 2.2 4</size></box></geometry>
+        <material><ambient>0.52 0.44 0.36 1</ambient><diffuse>0.68 0.58 0.48 1</diffuse></material></visual>
+    </link></model>
+
+    <model name="rubble_west"><static>true</static><pose>-7 -2 2.2 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>5 4 4.4</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>5 4 4.4</size></box></geometry>
+        <material><ambient>0.42 0.40 0.38 1</ambient><diffuse>0.55 0.52 0.50 1</diffuse></material></visual>
+    </link></model>
+
+    <model name="ruin_sw_a"><static>true</static><pose>-10 -11 3.0 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>9 2.0 6</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>9 2.0 6</size></box></geometry>
+        <material><ambient>0.48 0.46 0.43 1</ambient><diffuse>0.63 0.60 0.56 1</diffuse></material></visual>
+    </link></model>
+    <model name="ruin_sw_b"><static>true</static><pose>-4 -14 2.5 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>2.0 8 5</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>2.0 8 5</size></box></geometry>
+        <material><ambient>0.45 0.43 0.40 1</ambient><diffuse>0.58 0.56 0.52 1</diffuse></material></visual>
+    </link></model>
+
+    <model name="ruin_se_a"><static>true</static><pose>8 -8 3.2 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>10 1.8 6.4</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>10 1.8 6.4</size></box></geometry>
+        <material><ambient>0.50 0.46 0.42 1</ambient><diffuse>0.64 0.60 0.55 1</diffuse></material></visual>
+    </link></model>
+    <model name="ruin_se_b"><static>true</static><pose>12 -14 2.2 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>4 4 4.4</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>4 4 4.4</size></box></geometry>
+        <material><ambient>0.44 0.41 0.39 1</ambient><diffuse>0.58 0.54 0.51 1</diffuse></material></visual>
+    </link></model>
+
+    <model name="rubble_north"><static>true</static><pose>1 13 2.5 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>4 4 5</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>4 4 5</size></box></geometry>
+        <material><ambient>0.47 0.44 0.40 1</ambient><diffuse>0.61 0.57 0.52 1</diffuse></material></visual>
+    </link></model>
+  </world>
+</sdf>

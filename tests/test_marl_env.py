@@ -195,3 +195,28 @@ def test_baselines_and_stepping_speed():
     assert comm_frontier_m["connectivity_ratio"] >= frontier_m["connectivity_ratio"]
     # Fast headless stepping (>150 steps/sec easily on CPU)
     assert steps_per_sec > 150.0, f"Too slow: {steps_per_sec:.1f} steps/sec"
+
+
+def test_project_sdf_worlds_load_and_spawn_clear():
+    from pathlib import Path
+
+    worlds_dir = Path(__file__).resolve().parent.parent / "worlds"
+    expected_worlds = [
+        "urban_blocks",
+        "disaster_sar",
+        "warehouse_corridors",
+        "comm_relay_canyon",
+        "open_field_obstacles",
+    ]
+    spawns_ned = [gz_pose_to_ned(*p) for p in default_spawn_poses_enu(6, spacing_m=2.0)]
+
+    for name in expected_worlds:
+        sdf_path = worlds_dir / f"{name}.sdf"
+        assert sdf_path.is_file(), f"Missing project world: {sdf_path}"
+        gm = GridMap(width_m=40.0, height_m=40.0, resolution_m=0.5)
+        n_obs = gm.load_sdf_obstacles(str(sdf_path))
+        assert n_obs > 50, f"World {name} should have obstacle cells, got {n_obs}"
+        for idx, (n, e, _d) in enumerate(spawns_ned, start=1):
+            assert not gm.is_obstacle_ned(n, e, radius_m=0.75), (
+                f"World {name} blocks spawn pose uav_{idx} at world_ned=({n}, {e})"
+            )

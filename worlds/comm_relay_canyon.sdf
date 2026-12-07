@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sdf version="1.9">
+  <!--
+    Project Research Map 4: Communication Relay Canyon (comm_relay_canyon)
+    Purpose: Dual-chamber RF bottleneck specifically designed to test multi-hop relay UAV
+             positioning (explorer flies beyond central RF barrier while relay holds gap).
+    Arena: 40x40 m ([-20, 20] x [-20, 20]), GCS & spawn zone in East/Central sector (0..6, -1..3).
+  -->
+  <world name="comm_relay_canyon">
+    <physics type="ode">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>250</real_time_update_rate>
+    </physics>
+    <gravity>0 0 -9.8</gravity>
+    <magnetic_field>6e-06 2.3e-05 -4.2e-05</magnetic_field>
+    <atmosphere type="adiabatic"/>
+    <scene>
+      <grid>false</grid>
+      <ambient>0.55 0.52 0.48 1</ambient>
+      <background>0.62 0.76 0.88 1</background>
+      <sky><clouds><speed>5</speed></clouds></sky>
+      <shadows>true</shadows>
+    </scene>
+    <light name="sunUTC" type="directional">
+      <pose>0 0 500 0 0 0</pose>
+      <cast_shadows>true</cast_shadows>
+      <intensity>1.15</intensity>
+      <direction>-0.4 0.35 -0.84</direction>
+      <diffuse>0.98 0.91 0.80 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+      <attenuation><range>2000</range><linear>0</linear><constant>1</constant><quadratic>0</quadratic></attenuation>
+    </light>
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>47.397971057728974</latitude_deg>
+      <longitude_deg>8.546163739800146</longitude_deg>
+      <elevation>0</elevation>
+    </spherical_coordinates>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>120 120</size></plane></geometry>
+          <surface><friction><ode/></friction></surface>
+        </collision>
+        <visual name="canyon_floor">
+          <geometry><plane><normal>0 0 1</normal><size>120 120</size></plane></geometry>
+          <material><ambient>0.54 0.44 0.34 1</ambient><diffuse>0.70 0.58 0.45 1</diffuse></material>
+        </visual>
+        <visual name="gcs_pad">
+          <pose>0 0 0.01 0 0 0</pose>
+          <geometry><cylinder><radius>1.3</radius><length>0.008</length></cylinder></geometry>
+          <material><ambient>0.10 0.52 0.82 1</ambient><diffuse>0.14 0.64 0.96 1</diffuse></material>
+        </visual>
+        <!-- Visual-only relay waypoint rings in the two canyon passes -->
+        <visual name="relay_zone_north">
+          <pose>-5 9.5 0.015 0 0 0</pose>
+          <geometry><cylinder><radius>1.2</radius><length>0.01</length></cylinder></geometry>
+          <material><ambient>0.15 0.72 0.35 1</ambient><diffuse>0.20 0.86 0.42 1</diffuse></material>
+        </visual>
+        <visual name="relay_zone_south">
+          <pose>-5 -10.5 0.015 0 0 0</pose>
+          <geometry><cylinder><radius>1.2</radius><length>0.01</length></cylinder></geometry>
+          <material><ambient>0.15 0.72 0.35 1</ambient><diffuse>0.20 0.86 0.42 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Primary RF-blocking central ridge along x = -5 (leaves 2 narrow passes at y~+9.5 and y~-10.5) -->
+    <model name="ridge_center"><static>true</static><pose>-5 -0.5 6.0 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>3.0 13.0 12</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>3.0 13.0 12</size></box></geometry>
+        <material><ambient>0.50 0.34 0.24 1</ambient><diffuse>0.66 0.45 0.32 1</diffuse></material></visual>
+    </link></model>
+    <model name="ridge_north_cap"><static>true</static><pose>-5 16.0 6.0 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>3.0 7.0 12</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>3.0 7.0 12</size></box></geometry>
+        <material><ambient>0.50 0.34 0.24 1</ambient><diffuse>0.66 0.45 0.32 1</diffuse></material></visual>
+    </link></model>
+    <model name="ridge_south_cap"><static>true</static><pose>-5 -16.5 6.0 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>3.0 6.0 12</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>3.0 6.0 12</size></box></geometry>
+        <material><ambient>0.50 0.34 0.24 1</ambient><diffuse>0.66 0.45 0.32 1</diffuse></material></visual>
+    </link></model>
+
+    <!-- Secondary baffles inside West & East chambers to create multi-wall RF shadowing -->
+    <model name="baffle_west_n"><static>true</static><pose>-13 6 5.0 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>7.0 2.4 10</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>7.0 2.4 10</size></box></geometry>
+        <material><ambient>0.46 0.32 0.22 1</ambient><diffuse>0.62 0.42 0.30 1</diffuse></material></visual>
+    </link></model>
+    <model name="baffle_west_s"><static>true</static><pose>-12 -6 5.0 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>6.0 2.4 10</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>6.0 2.4 10</size></box></geometry>
+        <material><ambient>0.46 0.32 0.22 1</ambient><diffuse>0.62 0.42 0.30 1</diffuse></material></visual>
+    </link></model>
+    <model name="baffle_east_n"><static>true</static><pose>10 10 5.0 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>2.6 10.0 10</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>2.6 10.0 10</size></box></geometry>
+        <material><ambient>0.48 0.34 0.25 1</ambient><diffuse>0.64 0.44 0.33 1</diffuse></material></visual>
+    </link></model>
+    <model name="baffle_east_s"><static>true</static><pose>10 -10 5.0 0 0 0</pose><link name="link">
+      <collision name="collision"><geometry><box><size>8.0 2.6 10</size></box></geometry></collision>
+      <visual name="visual"><geometry><box><size>8.0 2.6 10</size></box></geometry>
+        <material><ambient>0.48 0.34 0.25 1</ambient><diffuse>0.64 0.44 0.33 1</diffuse></material></visual>
+    </link></model>
+  </world>
+</sdf>

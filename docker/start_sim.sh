@@ -22,10 +22,14 @@ ROS_SETUP=/opt/ros/jazzy/setup.bash
 
 source "$ROS_SETUP"
 
-# Force Gazebo to use the stable Ogre 1.x render engine under software rendering
-# (Ogre 2.x segfaults in EGL/driCreateNewScreen3 without a dedicated hardware GPU)
-export PX4_GZ_SIM_RENDER_ENGINE=ogre
-export GZ_SIM_RENDER_ENGINE=ogre
+# Use hardware-accelerated Ogre 2.x by default (or ogre if SW_RENDER=1 sets it)
+export PX4_GZ_SIM_RENDER_ENGINE="${PX4_GZ_SIM_RENDER_ENGINE:-ogre2}"
+export GZ_SIM_RENDER_ENGINE="${GZ_SIM_RENDER_ENGINE:-ogre2}"
+
+# Sync project custom SDF worlds into PX4's gz/worlds directory
+if [[ -d /workspace/drone-sim/worlds && -d "$PX4_DIR/Tools/simulation/gz/worlds" ]]; then
+    cp -u /workspace/drone-sim/worlds/*.sdf "$PX4_DIR/Tools/simulation/gz/worlds/" 2>/dev/null || true
+fi
 
 # --- Allow arming without a Ground Control Station ---------------------------
 # The gz_x500 airframe defaults NAV_DLL_ACT to 2 (hold-on-data-link-loss),
@@ -49,9 +53,10 @@ if [[ -f "$PX4BOARD" ]] && grep -q 'CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3' "$PX4BOA
     echo "==> Removed CONFIG_UXRCE_DDS_CLIENT_USE_DDS_V3 (matches XRCE agent v2.4.3 on ROS 2 Jazzy)"
 fi
 
-echo "==> [1/3] Launching PX4 SITL + Gazebo (x500, world=${PX4_GZ_WORLD:-default})..."
-# PX4's own gz_x500 target spawns the drone AND the Gazebo GUI (unless HEADLESS=1).
-(cd "$PX4_DIR" && PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}" HEADLESS="${HEADLESS:-}" make px4_sitl gz_x500) >> /tmp/sim.log 2>&1 &
+MODEL_TARGET="${PX4_SIM_MODEL:-gz_x500}"
+echo "==> [1/3] Launching PX4 SITL + Gazebo (model=${MODEL_TARGET}, world=${PX4_GZ_WORLD:-default}, render=${PX4_GZ_SIM_RENDER_ENGINE})..."
+# PX4's own gz_* target spawns the drone AND the Gazebo GUI (unless HEADLESS=1).
+(cd "$PX4_DIR" && PX4_GZ_WORLD="${PX4_GZ_WORLD:-default}" HEADLESS="${HEADLESS:-}" make px4_sitl "${MODEL_TARGET}") >> /tmp/sim.log 2>&1 &
 PX4_PID=$!
 
 echo "==> [2/3] Starting Micro XRCE-DDS Agent (udp4 port 8888)..."
