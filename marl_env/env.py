@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-from marl_env.comm import CommModel, NetworkSnapshot
+from marl_env.comm import CommModel, MessageDelayQueue, NetworkSnapshot, QueuedMessage
 from marl_env.config import EnvConfig
 from marl_env.grid_map import (
     FREE,
@@ -140,9 +140,13 @@ class CommunicationAwareExplorationEnv:
             {
                 "pose_ned": gym_spaces.Box(low=-1.5, high=1.5, shape=(3,), dtype=np.float32),
                 "local_map": gym_spaces.Box(low=0.0, high=1.0, shape=(3, p, p), dtype=np.float32),
-                "comm_state": gym_spaces.Box(low=-1.0, high=1.0, shape=(5,), dtype=np.float32),
+                "frontier_radar": gym_spaces.Box(low=-1.0, high=1.0, shape=(11,), dtype=np.float32),
+                "comm_state": gym_spaces.Box(low=-1.0, high=1.0, shape=(6,), dtype=np.float32),
                 "neighbor_rel": gym_spaces.Box(
                     low=-2.0, high=2.0, shape=(n_other, 4), dtype=np.float32
+                ),
+                "action_mask": gym_spaces.Box(
+                    low=0.0, high=1.0, shape=(len(DISCRETE_DELTAS_NE),), dtype=np.float32
                 ),
             }
         )
@@ -158,6 +162,7 @@ class CommunicationAwareExplorationEnv:
         self.belief_grids: Dict[int, np.ndarray] = {}
         self.gcs_grid: np.ndarray = self.grid_map.new_belief_grid()
         self.last_snapshot: Optional[NetworkSnapshot] = None
+        self.msg_queue = MessageDelayQueue()
 
         # Episode metrics accumulators
         self._connected_uav_steps: int = 0
@@ -165,6 +170,9 @@ class CommunicationAwareExplorationEnv:
         self._full_connected_steps: int = 0
         self._messages_sent: int = 0
         self._messages_delivered: int = 0
+        self._messages_dropped: int = 0
+        self._delivered_packets: int = 0
+        self._total_delivery_latency_steps: int = 0
         self._collisions: int = 0
 
     def observation_space(self, agent: str):
@@ -188,7 +196,11 @@ class CommunicationAwareExplorationEnv:
         self._full_connected_steps = 0
         self._messages_sent = 0
         self._messages_delivered = 0
+        self._messages_dropped = 0
+        self._delivered_packets = 0
+        self._total_delivery_latency_steps = 0
         self._collisions = 0
+        self.msg_queue.clear()
 
         # Obstacles: SDF world or procedural
         if self.cfg.sdf_world:
@@ -216,9 +228,14 @@ class CommunicationAwareExplorationEnv:
                 self.positions_ned[idx], self.cfg.sensor_radius_m, self.belief_grids[idx]
             )
 
-        # Initial network evaluation + map sync
+        # Initial network evaluation + synchronous initial map sync (bootstrap, not counted in episode traffic)
         self.last_snapshot = self._eval_network()
-        self._sync_maps(self.last_snapshot)
+        self._sync_maps(self.last_snapshot, immediate=True)
+        self._messages_sent = 0
+        self._messages_delivered = 0
+        self._messages_dropped = 0
+        self._delivered_packets = 0
+        self._total_delivery_latency_steps = 0
 
         obs = {ag: self._build_obs(self._agent_to_id[ag]) for ag in self.agents}
         metrics = self.get_metrics()
@@ -238,29 +255,91 @@ class CommunicationAwareExplorationEnv:
             stochastic_pdr=self.cfg.stochastic_pdr,
         )
 
-    def _merge_grids(self, src_grid: np.ndarray, dst_grid: np.ndarray, budget: int) -> int:
-        """Copy up to `budget` known cells from src_grid into unknown cells of dst_grid."""
+    def _extract_grid_diff(
+        self, src_grid: np.ndarray, dst_grid: np.ndarray, budget: int
+    ) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]]:
+        """Sample up to `budget` known cells from src_grid missing in dst_grid."""
         diff_mask = (src_grid != UNKNOWN) & (dst_grid == UNKNOWN)
         n_diff = int(np.count_nonzero(diff_mask))
         if n_diff == 0:
-            return 0
-        if n_diff <= budget:
-            dst_grid[diff_mask] = src_grid[diff_mask]
-            return n_diff
-        # Prioritize cells within bandwidth budget
+            return None
         ys, xs = np.nonzero(diff_mask)
-        sel = self._rng.choice(n_diff, size=budget, replace=False)
-        dst_grid[ys[sel], xs[sel]] = src_grid[ys[sel], xs[sel]]
-        return budget
+        if n_diff > budget:
+            sel = self._rng.choice(n_diff, size=budget, replace=False)
+            ys = ys[sel]
+            xs = xs[sel]
+        vals = src_grid[ys, xs].copy()
+        return ys, xs, vals
 
-    def _sync_maps(self, snap: NetworkSnapshot) -> Dict[int, int]:
-        """Exchange belief grids across active links and relay updates to GCS.
+    @staticmethod
+    def _apply_grid_diff(
+        dst_grid: np.ndarray, payload: Tuple[np.ndarray, np.ndarray, np.ndarray]
+    ) -> int:
+        """Apply a delayed cell-diff payload to dst_grid; returns newly revealed FREE cells."""
+        ys, xs, vals = payload
+        unknown_mask = dst_grid[ys, xs] == UNKNOWN
+        if not np.any(unknown_mask):
+            return 0
+        new_free = int(np.count_nonzero(unknown_mask & (vals == FREE)))
+        dst_grid[ys[unknown_mask], xs[unknown_mask]] = vals[unknown_mask]
+        return new_free
+
+    def _compute_delay_steps(self, hops: int, min_pdr: float, immediate: bool = False) -> int:
+        if immediate:
+            return 0
+        delay = self.cfg.base_latency_steps + self.cfg.latency_per_hop_steps * max(1, hops)
+        if self.cfg.retransmit_delay_on_low_pdr and min_pdr < 0.7 and (
+            self.cfg.base_latency_steps > 0 or self.cfg.latency_per_hop_steps > 0
+        ):
+            delay += 1
+        if self.cfg.latency_jitter_steps > 0:
+            delay += int(self._rng.integers(0, self.cfg.latency_jitter_steps + 1))
+        return max(0, delay)
+
+    def _deliver_due_messages(self, gcs_new_by_uav: Dict[int, int]) -> None:
+        for msg in self.msg_queue.pop_due(self.step_count):
+            if msg.dst == 0:
+                new_free = self._apply_grid_diff(self.gcs_grid, msg.payload)
+                if msg.src in gcs_new_by_uav:
+                    gcs_new_by_uav[msg.src] += new_free
+            elif msg.dst in self.belief_grids:
+                self._apply_grid_diff(self.belief_grids[msg.dst], msg.payload)
+            self._messages_delivered += msg.hops
+            self._delivered_packets += 1
+            self._total_delivery_latency_steps += max(0, self.step_count - msg.sent_step)
+
+    def _sync_maps(self, snap: NetworkSnapshot, immediate: bool = False) -> Dict[int, int]:
+        """Exchange belief grids across active links via explicit delay queue.
 
         Returns:
-            per-UAV count of newly synced free cells delivered to the GCS.
+            per-UAV count of newly synced free cells delivered to the GCS this step.
         """
         budget = self.cfg.bandwidth_msgs_per_step
         gcs_new_by_uav: Dict[int, int] = {i: 0 for i in self.positions_ned}
+
+        # 0. Deliver packets scheduled to arrive at or before this step
+        self._deliver_due_messages(gcs_new_by_uav)
+
+        # Build fast edge lookup for PDR-aware delay computation
+        edge_pdr: Dict[Tuple[int, int], float] = {}
+        for e in snap.edges:
+            edge_pdr[(e.src, e.dst)] = e.pdr
+            edge_pdr[(e.dst, e.src)] = e.pdr
+
+        # Account for packets attempted on in-range links that dropped stochastically
+        for edge in snap.dropped_edges:
+            if edge.src == 0 or edge.dst == 0:
+                uid = edge.dst if edge.src == 0 else edge.src
+                if np.any((self.belief_grids[uid] != UNKNOWN) & (self.gcs_grid == UNKNOWN)):
+                    self._messages_sent += 1
+                    self._messages_dropped += 1
+            else:
+                if np.any((self.belief_grids[edge.src] != UNKNOWN) & (self.belief_grids[edge.dst] == UNKNOWN)):
+                    self._messages_sent += 1
+                    self._messages_dropped += 1
+                if np.any((self.belief_grids[edge.dst] != UNKNOWN) & (self.belief_grids[edge.src] == UNKNOWN)):
+                    self._messages_sent += 1
+                    self._messages_dropped += 1
 
         # 1. Pairwise UAV <-> UAV map sharing over active links
         for edge in snap.edges:
@@ -270,29 +349,73 @@ class CommunicationAwareExplorationEnv:
                 continue
             g_i = self.belief_grids[edge.src]
             g_j = self.belief_grids[edge.dst]
-            sent_ij = self._merge_grids(g_i, g_j, budget)
-            sent_ji = self._merge_grids(g_j, g_i, budget)
-            if sent_ij > 0:
+            diff_ij = self._extract_grid_diff(g_i, g_j, budget)
+            diff_ji = self._extract_grid_diff(g_j, g_i, budget)
+            if diff_ij is not None:
+                delay = self._compute_delay_steps(1, edge.pdr, immediate=immediate)
                 self._messages_sent += 1
-                self._messages_delivered += 1
-            if sent_ji > 0:
+                self.msg_queue.enqueue(
+                    QueuedMessage(
+                        src=edge.src,
+                        dst=edge.dst,
+                        sent_step=self.step_count,
+                        deliver_step=self.step_count + delay,
+                        hops=1,
+                        payload=diff_ij,
+                    )
+                )
+            if diff_ji is not None:
+                delay = self._compute_delay_steps(1, edge.pdr, immediate=immediate)
                 self._messages_sent += 1
-                self._messages_delivered += 1
+                self.msg_queue.enqueue(
+                    QueuedMessage(
+                        src=edge.dst,
+                        dst=edge.src,
+                        sent_step=self.step_count,
+                        deliver_step=self.step_count + delay,
+                        hops=1,
+                        payload=diff_ji,
+                    )
+                )
 
-        # 2. Multi-hop sync to GCS: every UAV reachable from GCS merges its map
-        # into gcs_grid (simulating multi-hop routing along the connected component),
-        # and receives GCS map updates back.
+        # 2. Multi-hop sync to GCS: every UAV reachable from GCS enqueues its map
+        # diff toward gcs_grid with hop-proportional latency, and receives GCS updates.
         for uid in snap.gcs_reachable:
-            before_gcs_free = int(np.count_nonzero(self.gcs_grid == FREE))
-            sent = self._merge_grids(self.belief_grids[uid], self.gcs_grid, budget)
-            if sent > 0:
-                hops = snap.hop_counts.get(uid, 1)
+            hops = snap.hop_counts.get(uid, 1)
+            link_pdrs = [edge_pdr.get((uid, nb), 1.0) for nb in snap.adjacency.get(uid, ())]
+            min_pdr = min(link_pdrs) if link_pdrs else 1.0
+            delay = self._compute_delay_steps(hops, min_pdr, immediate=immediate)
+
+            diff_up = self._extract_grid_diff(self.belief_grids[uid], self.gcs_grid, budget)
+            if diff_up is not None:
                 self._messages_sent += hops
-                self._messages_delivered += hops
-                after_gcs_free = int(np.count_nonzero(self.gcs_grid == FREE))
-                gcs_new_by_uav[uid] = max(0, after_gcs_free - before_gcs_free)
-            # Downlink GCS merged map back to reachable UAV
-            self._merge_grids(self.gcs_grid, self.belief_grids[uid], budget)
+                self.msg_queue.enqueue(
+                    QueuedMessage(
+                        src=uid,
+                        dst=0,
+                        sent_step=self.step_count,
+                        deliver_step=self.step_count + delay,
+                        hops=hops,
+                        payload=diff_up,
+                    )
+                )
+
+            diff_down = self._extract_grid_diff(self.gcs_grid, self.belief_grids[uid], budget)
+            if diff_down is not None:
+                self._messages_sent += hops
+                self.msg_queue.enqueue(
+                    QueuedMessage(
+                        src=0,
+                        dst=uid,
+                        sent_step=self.step_count,
+                        deliver_step=self.step_count + delay,
+                        hops=hops,
+                        payload=diff_down,
+                    )
+                )
+
+        # 3. Flush zero-delay (or reset-time immediate) packets right away
+        self._deliver_due_messages(gcs_new_by_uav)
 
         return gcs_new_by_uav
 
@@ -411,6 +534,74 @@ class CommunicationAwareExplorationEnv:
 
         return obs, rewards, terminations, truncations, infos
 
+    def _compute_frontier_radar(self, uid: int) -> np.ndarray:
+        """Compute an 11-D decentralized frontier summary from UAV uid's own belief_grid.
+
+        Layout:
+            [0..7]: inverse-distance-weighted frontier density in 8 compass sectors
+                    aligned with DISCRETE_DELTAS_NE[1..8] (N, NE, E, SE, S, SW, W, NW).
+            [8..9]: unit vector (dN, dE) toward nearest frontier cell (0, 0 if none).
+            [10]:   normalized distance to nearest frontier cell in [0, 1].
+        """
+        radar = np.zeros(11, dtype=np.float32)
+        frontiers = GridMap.compute_frontiers(self.belief_grids[uid])
+        ys, xs = np.nonzero(frontiers)
+        if len(ys) == 0:
+            radar[10] = 1.0
+            return radar
+
+        pos = self.positions_ned[uid]
+        f_e = self.grid_map.origin_x + (xs + 0.5) * self.grid_map.res
+        f_n = self.grid_map.origin_y + (ys + 0.5) * self.grid_map.res
+        dn = f_n - pos[0]
+        de = f_e - pos[1]
+        dists = np.hypot(dn, de)
+
+        # Nearest frontier direction & normalized distance
+        best = int(np.argmin(dists))
+        d_min = float(dists[best])
+        if d_min > 1e-6:
+            radar[8] = float(dn[best] / d_min)
+            radar[9] = float(de[best] / d_min)
+        max_diag = math.hypot(self.cfg.width_m, self.cfg.height_m)
+        radar[10] = float(np.clip(d_min / max(1.0, max_diag), 0.0, 1.0))
+
+        # 8 compass sector weights (angle 0 = North, pi/2 = East)
+        angles = np.arctan2(de, dn)  # [-pi, pi], 0=N, +pi/2=E
+        sectors = (np.floor(((angles + math.pi / 8.0) % (2.0 * math.pi)) / (math.pi / 4.0)).astype(int)) % 8
+        weights = 1.0 / (1.0 + dists / max(1.0, self.cfg.sensor_radius_m))
+        sector_sums = np.bincount(sectors, weights=weights, minlength=8)
+        total_w = float(sector_sums.sum())
+        if total_w > 1e-6:
+            radar[:8] = (sector_sums / total_w).astype(np.float32)
+        return radar
+
+    def _compute_action_mask(self, uid: int) -> np.ndarray:
+        """Decentralized local safety mask over discrete actions using only UAV uid's belief."""
+        mask = np.ones(len(DISCRETE_DELTAS_NE), dtype=np.float32)
+        pos = self.positions_ned[uid]
+        belief = self.belief_grids[uid]
+        r_cells = max(0, int(math.ceil((self.cfg.collision_radius_m * 0.5) / self.grid_map.res)))
+        for idx in range(1, len(DISCRETE_DELTAS_NE)):
+            dn, de = DISCRETE_DELTAS_NE[idx]
+            cand_n = float(pos[0] + dn * self.cfg.step_size_m)
+            cand_e = float(pos[1] + de * self.cfg.step_size_m)
+            if not self.grid_map.is_in_bounds_ned(cand_n, cand_e):
+                mask[idx] = 0.0
+                continue
+            cell = self.grid_map.ned_to_cell(cand_n, cand_e)
+            if cell is None:
+                mask[idx] = 0.0
+                continue
+            cc, cr = cell
+            r0 = max(0, cr - r_cells)
+            r1 = min(self.grid_map.rows - 1, cr + r_cells)
+            c0 = max(0, cc - r_cells)
+            c1 = min(self.grid_map.cols - 1, cc + r_cells)
+            if np.any(belief[r0 : r1 + 1, c0 : c1 + 1] == OBSTACLE):
+                mask[idx] = 0.0
+        return mask
+
     def _build_obs(self, uid: int) -> Dict[str, np.ndarray]:
         pos = self.positions_ned[uid]
         half_h = max(1.0, self.cfg.height_m / 2.0)
@@ -423,6 +614,7 @@ class CommunicationAwareExplorationEnv:
         local_map = self.grid_map.extract_egocentric_patch(
             pos, self.belief_grids[uid], patch_size=self.cfg.obs_patch_size
         )
+        frontier_radar = self._compute_frontier_radar(uid)
 
         snap = self.last_snapshot
         assert snap is not None
@@ -474,6 +666,25 @@ class CommunicationAwareExplorationEnv:
             if reachable
             else 1.0
         )
+        max_expected_delay = max(
+            1.0,
+            float(
+                self.cfg.base_latency_steps
+                + self.cfg.latency_per_hop_steps * self.cfg.n_uav
+                + self.cfg.latency_jitter_steps
+                + 1
+            ),
+        )
+        if reachable:
+            est_delay = float(
+                self.cfg.base_latency_steps + self.cfg.latency_per_hop_steps * snap.hop_counts[uid]
+            )
+            if self.cfg.retransmit_delay_on_low_pdr and avg_pdr < 0.7:
+                est_delay += 1.0
+            est_latency_norm = float(np.clip(est_delay / max_expected_delay, 0.0, 1.0))
+        else:
+            est_latency_norm = 1.0
+
         comm_state = np.array(
             [
                 1.0 if reachable else 0.0,
@@ -481,6 +692,7 @@ class CommunicationAwareExplorationEnv:
                 len(neighbors_connected) / float(max(1, self.cfg.n_uav - 1)),
                 hop_norm,
                 avg_pdr,
+                est_latency_norm,
             ],
             dtype=np.float32,
         )
@@ -488,13 +700,25 @@ class CommunicationAwareExplorationEnv:
         return {
             "pose_ned": pose_norm,
             "local_map": local_map,
+            "frontier_radar": frontier_radar,
             "comm_state": comm_state,
             "neighbor_rel": neighbor_rel,
+            "action_mask": self._compute_action_mask(uid),
         }
 
     def get_metrics(self) -> Dict[str, Any]:
         total_uav_steps = max(1, self._connected_uav_steps + self._disconnected_uav_steps)
         steps_denom = max(1, self.step_count)
+        mean_lat_steps = (
+            self._total_delivery_latency_steps / float(self._delivered_packets)
+            if self._delivered_packets > 0
+            else 0.0
+        )
+        pdr = (
+            self._messages_delivered / float(self._messages_sent)
+            if self._messages_sent > 0
+            else 1.0
+        )
         return {
             "step": self.step_count,
             "coverage_pct": round(self.grid_map.coverage_pct(), 3),
@@ -504,6 +728,11 @@ class CommunicationAwareExplorationEnv:
             "disconnection_steps": self._disconnected_uav_steps,
             "messages_sent": self._messages_sent,
             "messages_delivered": self._messages_delivered,
+            "messages_dropped": self._messages_dropped,
+            "packet_delivery_ratio": round(pdr, 4),
+            "mean_latency_steps": round(mean_lat_steps, 3),
+            "mean_latency_ms": round(mean_lat_steps * self.cfg.step_dt_ms, 1),
+            "pending_messages": self.msg_queue.pending_count(),
             "collisions": self._collisions,
         }
 
@@ -540,8 +769,10 @@ class CentralizedExplorationEnv:
                 [
                     o["pose_ned"].ravel(),
                     o["local_map"].ravel(),
+                    o["frontier_radar"].ravel(),
                     o["comm_state"].ravel(),
                     o["neighbor_rel"].ravel(),
+                    o["action_mask"].ravel(),
                 ]
             )
         return np.concatenate(parts).astype(np.float32)

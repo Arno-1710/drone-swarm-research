@@ -220,3 +220,61 @@ def test_project_sdf_worlds_load_and_spawn_clear():
             assert not gm.is_obstacle_ned(n, e, radius_m=0.75), (
                 f"World {name} blocks spawn pose uav_{idx} at world_ned=({n}, {e})"
             )
+
+
+def test_message_latency_queue_and_packet_loss():
+    # Single UAV inside comm range with 2-step base + 1-step hop = 3-step delivery delay
+    cfg = EnvConfig(
+        n_uav=1,
+        max_steps=20,
+        width_m=30.0,
+        height_m=30.0,
+        comm_range_m=15.0,
+        procedural_obstacles=0,
+        stochastic_pdr=False,
+        base_latency_steps=2,
+        latency_per_hop_steps=1,
+        retransmit_delay_on_low_pdr=False,
+    )
+    env = CommunicationAwareExplorationEnv(cfg)
+    obs, _ = env.reset(seed=5)
+    assert obs["uav_1"]["comm_state"].shape == (6,)
+    gcs_cov_t0 = env.get_metrics()["gcs_coverage_pct"]
+
+    # Step 1: UAV moves North, discovers new cells, packet enqueued for delivery at step 1 + 3 = 4
+    env.step({"uav_1": 1})
+    m1 = env.get_metrics()
+    assert m1["coverage_pct"] > gcs_cov_t0
+    assert m1["gcs_coverage_pct"] == gcs_cov_t0  # still in flight!
+    assert m1["pending_messages"] >= 1
+
+    # Steps 2 & 3: HOLD — packet from step 1 still in flight until step 4
+    env.step({"uav_1": 0})
+    env.step({"uav_1": 0})
+    assert env.get_metrics()["gcs_coverage_pct"] == gcs_cov_t0
+
+    # Step 4: packet from step 1 arrives at GCS
+    env.step({"uav_1": 0})
+    m4 = env.get_metrics()
+    assert m4["gcs_coverage_pct"] > gcs_cov_t0
+    assert m4["mean_latency_steps"] >= 2.0
+    assert m4["mean_latency_ms"] >= 2.0 * cfg.step_dt_ms
+
+    # Verify stochastic packet drops are tracked on marginal links
+    cfg_loss = EnvConfig(
+        n_uav=1,
+        max_steps=30,
+        width_m=40.0,
+        height_m=40.0,
+        comm_range_m=20.0,
+        rssi_threshold_dbm=-68.0,  # marginal link near 10-15m
+        procedural_obstacles=0,
+        stochastic_pdr=True,
+    )
+    env_loss = CommunicationAwareExplorationEnv(cfg_loss)
+    env_loss.reset(seed=99)
+    for _ in range(18):
+        env_loss.step({"uav_1": 1})
+    ml = env_loss.get_metrics()
+    assert ml["messages_sent"] >= ml["messages_delivered"]
+    assert 0.0 <= ml["packet_delivery_ratio"] <= 1.0

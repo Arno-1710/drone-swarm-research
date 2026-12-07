@@ -15,6 +15,8 @@ dependencies = [
 rl = [
     "gymnasium>=0.29",
     "pettingzoo>=1.24",
+    "torch>=2.3",
+    "matplotlib>=3.8",
 ]
 dev = [
     "pytest>=7.0",

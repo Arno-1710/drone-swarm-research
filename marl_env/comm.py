@@ -6,9 +6,9 @@ it with obstacle attenuation, stochastic packet loss, and relay-bridge detection
 """
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
-from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -22,6 +22,7 @@ class LinkMetrics:
     pdr: float
     connected: bool
     obstacle_hits: int = 0
+    est_latency_ms: float = 0.0
 
 
 @dataclass
@@ -32,6 +33,46 @@ class NetworkSnapshot:
     hop_counts: Dict[int, int]  # node_id -> hops from GCS (0), omitted if unreachable
     fully_connected: bool
     relay_uavs: Set[int]  # UAVs whose removal reduces gcs_reachable
+    dropped_edges: List[LinkMetrics] = field(default_factory=list)
+
+
+@dataclass
+class QueuedMessage:
+    """In-flight packet delayed by multi-hop latency / retransmissions."""
+
+    src: int
+    dst: int
+    sent_step: int
+    deliver_step: int
+    hops: int
+    payload: Any
+
+
+class MessageDelayQueue:
+    """Discrete-time delivery queue for delayed UAV<->UAV and UAV<->GCS packets."""
+
+    def __init__(self) -> None:
+        self._queue: List[QueuedMessage] = []
+
+    def enqueue(self, msg: QueuedMessage) -> None:
+        self._queue.append(msg)
+
+    def pop_due(self, current_step: int) -> List[QueuedMessage]:
+        due: List[QueuedMessage] = []
+        remaining: List[QueuedMessage] = []
+        for msg in self._queue:
+            if msg.deliver_step <= current_step:
+                due.append(msg)
+            else:
+                remaining.append(msg)
+        self._queue = remaining
+        return due
+
+    def pending_count(self) -> int:
+        return len(self._queue)
+
+    def clear(self) -> None:
+        self._queue.clear()
 
 
 class CommModel:
@@ -79,6 +120,13 @@ class CommModel:
         else:
             pdr = 0.0
 
+        # Estimated single-hop RF + MAC/retransmission latency (ms)
+        if in_range:
+            expected_tx = 1.0 / max(pdr, 0.1)
+            est_latency_ms = round(15.0 + 0.25 * dist + 25.0 * (expected_tx - 1.0) + 5.0 * obstacle_hits, 2)
+        else:
+            est_latency_ms = float("inf")
+
         return LinkMetrics(
             src=src,
             dst=dst,
@@ -87,6 +135,7 @@ class CommModel:
             pdr=round(pdr, 4),
             connected=bool(in_range),
             obstacle_hits=int(obstacle_hits),
+            est_latency_ms=est_latency_ms,
         )
 
     @staticmethod
@@ -126,12 +175,16 @@ class CommModel:
             adj[uid] = set()
 
         edges: List[LinkMetrics] = []
+        dropped_edges: List[LinkMetrics] = []
 
         def _is_active(m: LinkMetrics) -> bool:
             if not m.connected:
                 return False
             if stochastic_pdr and rng is not None:
-                return bool(rng.random() < m.pdr)
+                ok = bool(rng.random() < m.pdr)
+                if not ok:
+                    dropped_edges.append(m)
+                return ok
             return True
 
         # GCS <-> UAV links
@@ -175,4 +228,5 @@ class CommModel:
             hop_counts=hops,
             fully_connected=fully_connected,
             relay_uavs=relay_uavs,
+            dropped_edges=dropped_edges,
         )

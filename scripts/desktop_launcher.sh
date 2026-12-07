@@ -121,23 +121,37 @@ launch_results() {
     action=$(zenity --list \
         --title="MARL Results & Benchmarks" \
         --text="Choose an action:" \
-        --width=500 --height=260 \
+        --width=540 --height=290 \
         --column="Action" --column="Description" \
-        "benchmark" "Run live MARL unit tests + 5-episode baseline benchmark" \
-        "folder"    "Open results/ folder (saved CSVs, plots & logs)" \
+        "benchmark" "Run MARL unit tests + 5-world benchmark (Baselines + MAPPO)" \
+        "train"     "Train Naive vs. Comm-Aware CTDE MAPPO & generate plots" \
+        "folder"    "Open results/ folder (saved CSVs, plots & checkpoints)" \
         "handoff"   "View project progress & benchmark log (HANDOFF.md)" 2>/dev/null) || exit 0
+
+    local py="python3"
+    if [[ -x "$REPO_DIR/.venv/bin/python" ]]; then
+        py="$REPO_DIR/.venv/bin/python"
+    fi
 
     case "$action" in
         benchmark)
-            exec ptyxis --new-window -d "$REPO_DIR" -- bash -lc '
-                echo "=== [1/2] Running MARL Environment Unit Tests ==="
-                PYTHONPATH=. pytest -v tests/test_marl_env.py
-                echo ""
-                echo "=== [2/2] Running 5-Episode Baseline Benchmark (3 UAVs, 36x36m, comm_range=14m) ==="
-                python3 scripts/run_benchmark.py
-                echo ""
-                read -rp "Press Enter to close..." _
-            '
+            exec ptyxis --new-window -d "$REPO_DIR" -- bash -lc "
+                echo '=== [1/2] Running MARL Unit Tests ==='
+                PYTHONPATH=. '$py' -m pytest -v tests/test_marl_env.py tests/test_mappo.py
+                echo ''
+                echo '=== [2/2] Running 5-World MARL Benchmark ==='
+                '$py' scripts/run_benchmark.py
+                echo ''
+                read -rp 'Press Enter to close...' _
+            "
+            ;;
+        train)
+            exec ptyxis --new-window -d "$REPO_DIR" -- bash -lc "
+                echo '=== Training Naive vs. Comm-Aware CTDE MAPPO across 5 Research Worlds ==='
+                '$py' scripts/train_mappo.py --mode both --updates 80
+                echo ''
+                read -rp 'Press Enter to close...' _
+            "
             ;;
         folder)
             exec xdg-open "$RESULTS_DIR"

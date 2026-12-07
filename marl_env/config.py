@@ -39,6 +39,11 @@ class EnvConfig:
     obstacle_attenuation_db: float = 4.0  # extra path loss per obstacle wall hit
     stochastic_pdr: bool = True
     bandwidth_msgs_per_step: int = 64  # max cell updates exchanged per link per step
+    base_latency_steps: int = 0  # fixed transmission delay in simulation steps
+    latency_per_hop_steps: int = 1  # additional delay steps per routing hop
+    latency_jitter_steps: int = 0  # optional uniform random jitter [0, jitter] steps
+    retransmit_delay_on_low_pdr: bool = True  # +1 step delay when link PDR < 0.7
+    step_dt_ms: float = 200.0  # nominal control step duration for latency_ms reporting
 
     # Reward weights
     w_explore: float = 0.10
