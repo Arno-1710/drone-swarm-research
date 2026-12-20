@@ -54,6 +54,29 @@ Gazebo Harmonic  ──sensors/actuators──►  PX4 SITL  ──MAVLink/UDP�
 
 ---
 
+## Prerequisites & External Dependencies
+
+Compiled binaries, build trees, flight logs, and upstream repositories are **not** stored in this Git repository. Install/clone these dependencies locally on Ubuntu before building:
+
+| Dependency | Verified Version / Commit | Role |
+|---|---|---|
+| Ubuntu | `26.04.1 LTS` (or `24.04 LTS` target) | Host OS |
+| Docker | `29.1.3` (`osrf/ros:jazzy-desktop` base) | Containerized ROS 2 + Gazebo runtime (`drone-sim:jazzy`) |
+| PX4-Autopilot | Commit `49b856b5` (`px4_sitl_default`) | Flight stack (`git clone https://github.com/PX4/PX4-Autopilot.git --recursive`) |
+| Gazebo Harmonic | `gz-harmonic 1.0.0` / `gz-sim8 8.15.0` | 3D physics and sensor simulation |
+| ROS 2 Jazzy | `ros-jazzy-ros-base 0.11.0`, Fast DDS | Autonomy middleware (`colcon` workspace) |
+| `px4_msgs` | Matching PX4 commit `49b856b5` | ROS 2 ↔ PX4 uXRCE-DDS message definitions |
+| Micro-XRCE-DDS Agent | `MicroXRCEAgent udp4 -p 8888` | Bridges PX4 SITL to ROS 2 `/uav_N/fmu/{in,out}` |
+| QGroundControl | `5.1.5` AppImage (UDP `14550`) | Ground control station |
+
+### Source-Only Git Policy
+
+- **Commit:** uncompiled ROS 2 source packages (`ros2_ws/src/{swarm_control,drone_control,drone_control_interfaces}`), launch/Docker/sim scripts (`simulation/`), custom/modified airframes & Gazebo SDFs (`4022_gz_hex_x`, `hex_x/`), and documentation.
+- **Ignore (via `.gitignore`):** `build/`, `install/`, `log/`, `runs/`, `logs/`, `*.ulg`, `*.bag`, `*.db3`, `*.AppImage`, `PX4-Autopilot/`, and `ros2_ws/src/px4_msgs/`.
+- **Agent policies:** Both **OpenCode** and **Antigravity** automatically load [AGENTS.md](AGENTS.md) and [opencode.json](opencode.json) when working in this repository on Ubuntu or Windows.
+
+---
+
 ## Milestones (v1)
 
 | # | Milestone | Target Evidence | Status |

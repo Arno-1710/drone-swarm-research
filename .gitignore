@@ -6,3 +6,9 @@ logs/
 build/
 install/
 log/
+__pycache__/
+*.py[cod]
+*.AppImage
+PX4-Autopilot/
+ros2_ws/src/px4_msgs/
+.DS_Store
