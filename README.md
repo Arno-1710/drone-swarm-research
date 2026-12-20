@@ -92,3 +92,4 @@ Compiled binaries, build trees, flight logs, and upstream repositories are **not
 ## Safety Note
 
 All failure injection (GNSS denial, C2 link drop, video cut) is performed **in simulation only**. Never replicate these drills on real aircraft or radio spectrum without authorization.
+.
