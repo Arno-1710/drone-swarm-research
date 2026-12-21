@@ -218,7 +218,7 @@ case "${1:-}" in
         echo "==> Launching Multi-UAV Research Stack (N_UAV=$N_UAV_VAL, world=$WORLD, leader=$LEADER_VAL, followers=$FOLLOWER_VAL, headless=${HEADLESS:-0})..."
         echo "    Control from another terminal: ./sim.sh takeoff | status | goto | rtl | land"
         docker exec "$NAME" bash -lc \
-            "source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && HEADLESS='${HEADLESS:-}' N_UAV='$N_UAV_VAL' PX4_GZ_WORLD='$WORLD' LEADER_MODEL='$LEADER_VAL' FOLLOWER_MODEL='$FOLLOWER_VAL' ./start_sim_multi.sh --research"
+            "source /opt/ros/jazzy/setup.bash && cd /workspace/drone-sim/docker && HEADLESS='${HEADLESS:-}' N_UAV='$N_UAV_VAL' PX4_GZ_WORLD='$WORLD' LEADER_MODEL='$LEADER_VAL' FOLLOWER_MODEL='$FOLLOWER_VAL' ENABLE_POLICY='${ENABLE_POLICY:-false}' POLICY_TYPE='${POLICY_TYPE:-mappo}' POLICY_AUTO_START='${POLICY_AUTO_START:-false}' ./start_sim_multi.sh --research"
         ;;
     takeoff)
         ALT="${2:-2.0}"

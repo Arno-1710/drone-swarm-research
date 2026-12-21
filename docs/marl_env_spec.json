@@ -1,0 +1,82 @@
+{
+  "version": "0.1.0",
+  "frames": {
+    "operating_frame": "world_ned",
+    "map_frame": "map",
+    "map_convention": "ENU"
+  },
+  "grid": {
+    "default_width_m": 40.0,
+    "default_height_m": 40.0,
+    "default_resolution_m": 0.5,
+    "cell_values": {
+      "UNKNOWN": -1,
+      "FREE": 0,
+      "OBSTACLE": 100
+    }
+  },
+  "action_space": {
+    "discrete_n": 9,
+    "continuous_shape": [2],
+    "continuous_low": -1.0,
+    "continuous_high": 1.0,
+    "discrete_deltas_ne": [
+      [0.0, 0.0],
+      [1.0, 0.0],
+      [0.7071067811865475, 0.7071067811865475],
+      [0.0, 1.0],
+      [-0.7071067811865475, 0.7071067811865475],
+      [-1.0, 0.0],
+      [-0.7071067811865475, -0.7071067811865475],
+      [0.0, -1.0],
+      [0.7071067811865475, -0.7071067811865475]
+    ]
+  },
+  "observation_space": {
+    "pose_ned": {
+      "shape": [3],
+      "dtype": "float32",
+      "low": -1.5,
+      "high": 1.5
+    },
+    "local_map": {
+      "shape_template": [3, "obs_patch_size", "obs_patch_size"],
+      "default_obs_patch_size": 15,
+      "dtype": "float32",
+      "low": 0.0,
+      "high": 1.0
+    },
+    "frontier_radar": {
+      "shape": [11],
+      "dtype": "float32",
+      "low": -1.0,
+      "high": 1.0
+    },
+    "comm_state": {
+      "shape": [6],
+      "dtype": "float32",
+      "low": -1.0,
+      "high": 1.0
+    },
+    "neighbor_rel": {
+      "shape_template": ["n_other", 4],
+      "dtype": "float32",
+      "low": -2.0,
+      "high": 2.0
+    },
+    "action_mask": {
+      "shape": [9],
+      "dtype": "float32",
+      "low": 0.0,
+      "high": 1.0
+    }
+  },
+  "comm_model": {
+    "ref_loss_db_at_1m": 40.0,
+    "default_tx_power_dbm": 20.0,
+    "default_path_loss_exp": 2.4,
+    "default_rssi_threshold_dbm": -85.0,
+    "pdr_cutoff_multiplier": 1.25,
+    "pdr_logistic_scale": 3.0
+  }
+}

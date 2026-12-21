@@ -26,6 +26,8 @@ setup(
             'network_monitor = swarm_control.network_monitor:main',
             'exploration_map = swarm_control.exploration_map:main',
             'experiment_logger = swarm_control.experiment_logger:main',
+            'policy_runner = swarm_control.policy_runner:main',
+            'resilient_nav = swarm_control.resilient_nav:main',
         ],
     },
 )

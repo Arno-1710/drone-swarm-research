@@ -48,6 +48,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Snapshot of PX4-Autopilot/Tools/setup/requirements.txt kept in this context.
 COPY px4-requirements.txt /tmp/px4-requirements.txt
 RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed -r /tmp/px4-requirements.txt \
+    && pip3 install --no-cache-dir --break-system-packages torch --index-url https://download.pytorch.org/whl/cpu \
     && rm -f /tmp/px4-requirements.txt
 
 # PX4 checks out under a host user but the container runs as root -> silence

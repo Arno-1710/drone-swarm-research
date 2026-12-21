@@ -1,0 +1,6 @@
+policy,step,coverage_pct,gcs_coverage_pct,connectivity_ratio,full_connectivity_ratio,disconnection_steps,messages_sent,messages_delivered,messages_dropped,packet_delivery_ratio,mean_latency_steps,mean_latency_ms,pending_messages,collisions,total_reward
+Random,160.0,28.6418,27.8058,0.9717,0.9253,13.6,359.04,356.84,0.0,0.9939,1.0068,201.348,2.04,18.2,153.006
+Frontier (naive),153.56,89.9542,85.882,0.5346,0.3012,213.32,434.0,427.08,0.0,0.9855,1.1082,221.644,5.16,0.4,668.4508
+Frontier (comm-aware),160.0,71.2589,71.1784,0.8441,0.7598,74.84,774.6,771.88,0.0,0.9975,1.2128,242.52,1.28,33.2,460.898
+MAPPO (naive),155.92,82.4644,72.8388,0.3518,0.171,304.08,406.32,402.84,0.0,0.9929,1.0992,219.82,2.44,83.84,407.1856
+MAPPO (comm-aware),159.64,87.7512,74.7232,0.3596,0.2026,306.88,461.96,458.4,0.0,0.9936,1.0968,219.372,2.8,77.64,443.9412

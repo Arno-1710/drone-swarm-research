@@ -201,6 +201,16 @@ for (( i=1; i<N_UAV; i++ )); do
     sleep 2
 done
 
+# Point Gazebo GUI camera back to the leader drone (spawning followers steals /gui/track).
+if [[ "${HEADLESS:-0}" != "1" ]]; then
+    LEADER_GZ_NAME="${LEADER_MODEL#gz_}_0"
+    (
+        sleep 3
+        GZ_IP=127.0.0.1 gz topic -t /gui/track -m gz.msgs.CameraTrack \
+            -p "track_mode: FOLLOW, follow_target: {name: \"${LEADER_GZ_NAME}\"}, follow_offset: {x: 0.0, y: -3.5, z: 1.8}, follow_pgain: 1.0" >/dev/null 2>&1 || true
+    ) &
+fi
+
 echo "==> [2/4] Starting ONE Micro XRCE-DDS Agent (udp 8888) for both drones..."
 sleep 3
 if command -v MicroXRCEAgent >/dev/null 2>&1; then
@@ -223,7 +233,10 @@ if [[ $NO_NODES -eq 0 ]]; then
         WORLD_SDF="$PX4_DIR/Tools/simulation/gz/worlds/${PX4_GZ_WORLD}.sdf"
         echo "==> [4/4] Launching swarm_control ($N_UAV UAVs, map='$WORLD_SDF')..."
         ros2 launch swarm_control swarm.launch.py \
-            "n_uav:=$N_UAV" "sdf_world:=$WORLD_SDF" || true
+            "n_uav:=$N_UAV" "sdf_world:=$WORLD_SDF" \
+            "enable_policy:=${ENABLE_POLICY:-false}" \
+            "policy_type:=${POLICY_TYPE:-mappo}" \
+            "policy_auto_start:=${POLICY_AUTO_START:-false}" || true
         wait 2>/dev/null || true
         cleanup
         exit 0

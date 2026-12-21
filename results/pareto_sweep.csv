@@ -1,0 +1,5 @@
+regime,w_connected,w_disconnected,w_relay,step,coverage_pct,gcs_coverage_pct,connectivity_ratio,full_connectivity_ratio,disconnection_steps,messages_sent,messages_delivered,messages_dropped,packet_delivery_ratio,mean_latency_steps,mean_latency_ms,pending_messages,collisions,total_reward
+explore_first,0.0,-0.01,0.0,160.0,21.175,15.1304,0.0938,0.0938,435.0,142.4,142.4,0.0,1.0,1.0304,206.06,0.0,309.6,-517.1750000000001
+balanced,0.02,-0.08,0.05,160.0,29.073,20.917299999999997,0.095,0.095,434.4,192.8,192.8,0.0,1.0,1.0244,204.81,0.0,374.1,-618.36
+comm_heavy,0.05,-0.15,0.08,160.0,21.4972,16.687900000000003,0.22418000000000005,0.11252,372.4,153.0,153.0,0.0,1.0,1.052,210.38000000000002,0.0,318.2,-574.707
+relay_heavy,0.04,-0.12,0.14,160.0,22.483999999999998,17.623,0.5021,0.22376000000000004,239.0,170.2,170.2,0.0,1.0,1.0702,214.06000000000003,0.0,228.8,-353.892

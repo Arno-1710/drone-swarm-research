@@ -16,6 +16,7 @@ Run:  ros2 launch swarm_control swarm.launch.py n_uav:=3
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, OpaqueFunction
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, PushRosNamespace
 
@@ -67,6 +68,19 @@ def _launch_setup(context, *_args, **_kwargs):
         Node(package='swarm_control', executable='experiment_logger',
              name='experiment_logger', output='screen',
              parameters=[{'n_uav': n_uav}]),
+        Node(package='swarm_control', executable='policy_runner',
+             name='policy_runner', output='screen',
+             condition=IfCondition(LaunchConfiguration('enable_policy')),
+             parameters=[{
+                 'n_uav': n_uav,
+                 'policy_type': LaunchConfiguration('policy_type'),
+                 'auto_start': LaunchConfiguration('policy_auto_start'),
+                 'comm_range_m': comm_range,
+                 'sdf_world': sdf_world,
+             }]),
+        Node(package='swarm_control', executable='resilient_nav',
+             name='resilient_nav', output='screen',
+             parameters=[{'n_uav': n_uav}]),
     ])
     return actions
 
@@ -76,5 +90,8 @@ def generate_launch_description():
         DeclareLaunchArgument('n_uav', default_value='3'),
         DeclareLaunchArgument('sdf_world', default_value=''),
         DeclareLaunchArgument('comm_range_m', default_value='30.0'),
+        DeclareLaunchArgument('enable_policy', default_value='false'),
+        DeclareLaunchArgument('policy_type', default_value='mappo'),
+        DeclareLaunchArgument('policy_auto_start', default_value='false'),
         OpaqueFunction(function=_launch_setup),
     ])
