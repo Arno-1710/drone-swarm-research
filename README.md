@@ -1,130 +1,104 @@
-# Drone Simulation Pipeline
+# WTA-LAB — Drone Swarm Simulation & Resilient Navigation
 
-A full drone simulation stack on Ubuntu: **ROS 2 (Jazzy) + PX4 + Micro XRCE-DDS Agent + Gazebo**.
+Portfolio and research lab for swarm-drone simulation, communication-aware multi-UAV cooperative exploration (MARL), and GPS-denied resilient navigation.
 
-```
-┌────────────┐   XRCE-DDS   ┌─────────┐   MAVLink   ┌────────────┐
-│   PX4      │◄────────────►│  Agent  │◄───────────►│  Gazebo    │
-│ (autopilot)│              │ (bridge)│             │ (physics)  │
-└─────┬──────┘              └─────────┘             └────────────┘
-      │ uXRCE-DDS
-      ▼
-┌────────────┐
-│  ROS 2     │  ← your Python nodes live here
-│  (Jazzy)   │
-└────────────┘
-```
+**Owner:** Somnang (`Arno-1710`) — Telecom Networking & Engineering  
+**Stack:** ROS 2 Jazzy · PX4 SITL · Gazebo Harmonic · Micro XRCE-DDS · PyTorch MARL · QGroundControl / ArduPilot SITL  
+**Scope:** 2–5+ simulated drones (`uav_1..uav_N`) with headless MARL training (`marl_env/`) and ROS 2 + PX4 + Gazebo evaluation.
 
-## What works
-- Simulated drone takes off and lands
-- A Python node reads the drone's live position over ROS 2
-- Fly the drone with custom commands: `x 1`, `y 5`, `z -2`
-- **Two PX4 drones in one Gazebo world**, with a leader–follower swarm
-- **ArduPilot SITL** option, with QGroundControl
+---
 
-## Where to look
-| Question | Doc |
-|----------|-----|
-| What are all the programs? | [docs/CODEMAP.md](docs/CODEMAP.md) |
-| How does it all connect? (diagrams) | [docs/DIAGRAMS.md](docs/DIAGRAMS.md) |
-| How do I run / extend the sim? | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Ports, DDS namespaces, gotchas? | [docs/TOPOLOGY.md](docs/TOPOLOGY.md) |
+## System Architecture
 
-## Repository layout
-```
-drone-sim/
-├── sim.sh                  # one-command launcher (start here)
-├── setup.sh                # one-time environment bootstrap
-├── docs/
-│   ├── CODEMAP.md          # what every program does
-│   ├── DIAGRAMS.md         # how everything connects (visual)
-│   ├── ARCHITECTURE.md     # how to run + how to add features
-│   └── TOPOLOGY.md         # ports / DDS / process map
-├── docker/
-│   ├── run.sh              # build + enter the container
-│   ├── start_sim.sh        # one drone + interactive CLI
-│   └── start_sim_multi.sh  # two drones (+ --swarm)
-├── ardupilot/
-│   └── run_ardu.sh         # native ArduPilot SITL + QGC
-└── ros2_ws/src/
-    ├── drone_control_interfaces/   # stable API: services + DroneState msg
-    └── drone_control/              # custom nodes + the autopilot seam
-        ├── swarm_coordinator.py    # leader-follower swarm
-        ├── command_node.py         # interactive CLI
-        ├── drone_server.py         # per-drone service façade
-        ├── drone_interface.py      # abstract backend contract
-        └── px4_interface.py        # the only PX4-specific file
+```text
+Gazebo Harmonic  ──sensors/actuators──►  PX4 SITL  ──uXRCE-DDS──►  Micro XRCE-DDS Agent
+(physics, sensors)                      (flight stack)                     │
+                                                                           ▼
+                                         QGroundControl ◄──MAVLink──  ROS 2 Jazzy
+                                          (operator)                 (ros2_ws/src)
 ```
 
-## Prerequisites (Ubuntu 24.04)
-- ROS 2 Jazzy
-- PX4-Autopilot (source, with Gazebo Harmonic tools)
-- Micro XRCE-DDS Agent
-- Gazebo (Harmonic)
+---
 
-> The heavy third-party components (PX4, ROS 2, Gazebo, XRCE agent) are **not**
-> stored in this repo. `setup.sh` installs/pins them so everyone gets the same
-> environment.
+## Repository Layout (Uncompiled Source Only)
 
-## Quick start
+- `sim.sh`, `setup.sh` — one-command Docker/Gazebo/ROS 2 launcher and environment bootstrap
+- `ros2_ws/src/` — uncompiled ROS 2 packages:
+  - `drone_control_interfaces/` — autopilot-agnostic `.msg` / `.srv` definitions
+  - `drone_control/` — `drone_server`, `drone_interface.py`, `px4_interface.py`, `swarm_coordinator.py`, `command_node.py`
+  - `swarm_control/` — namespaced `/uav_N/*` swarm manager, network monitor, exploration map, experiment logger
+- `marl_env/`, `scripts/`, `tests/` — headless communication-aware MARL environment, CTDE MAPPO training, and benchmarks
+- `worlds/` — Gazebo Harmonic `.sdf` research worlds
+- `docker/`, `ardupilot/` — container setup (`drone-sim:jazzy`) and optional native ArduPilot SITL launcher
+- `visualizer.html` — web-based visualizer
+- `docs/` — architecture, topology, diagrams, research survey, guides, and slides
 
-Everything runs through **`sim.sh`**, which handles the container + Gazebo GUI
-wiring for you. Run it from this machine's terminal (not inside Docker).
+---
+
+## Quick Start
 
 ```bash
-# One-time: allow the container to draw the Gazebo GUI
+# Allow Docker container to display Gazebo GUI
 xhost +local:docker
 
-# --- Single drone + interactive CLI -----------------------------------------
+# Single drone + interactive CLI
 ./sim.sh single
-# then type:  takeoff / x 1 / y 5 / z -2 / land     (Ctrl-C to stop)
 
-# --- Two-drone swarm (leader-follower) --------------------------------------
-./sim.sh swarm      # terminal 1: boots 2 drones + coordinator + Gazebo
-./sim.sh trigger    # terminal 2: starts the mission
+# Two-drone leader-follower swarm
+./sim.sh swarm
+./sim.sh trigger
 
-# --- ArduPilot + QGroundControl (native, no Docker) ------------------------
+# N-UAV research stack
+./sim.sh research
+
+# Optional: native ArduPilot SITL + QGroundControl
 ./sim.sh ardupilot
 
-# --- Housekeeping -----------------------------------------------------------
-./sim.sh down       # tear down running sim containers
-./sim.sh logs       # tail the sim's full debug log
-./sim.sh shell      # open a shell inside the running container
+# Housekeeping
+./sim.sh down
+./sim.sh logs
+./sim.sh shell
 ```
 
-> First run of a Docker mode builds the `drone-sim:jazzy` image (slow, one-time).
-> PX4 is expected at `~/PX4-Autopilot`. No GPU here, so Gazebo uses **software
-> rendering** — works, just not silky-smooth.
+---
 
-### B. Collaborate with the team (via GitHub)
-Your custom code lives in `ros2_ws/` and is shared through GitHub. CI builds the
-ROS 2 package on every push (on Ubuntu 24.04), so the whole team gets automatic
-pass/fail without needing a working local sim. See [CONTRIBUTING.md](CONTRIBUTING.md).
+## Prerequisites & External Dependencies
 
-```bash
-git checkout main && git pull      # start of session
-git checkout -b feature/my-task    # work on a branch
-git add -A && git commit -m "..."  # save
-git push -u origin feature/my-task # open a PR on GitHub
-```
+Compiled binaries, build trees (`ros2_ws/build/`, `ros2_ws/install/`, `ros2_ws/log/`), virtual environments (`.venv/`), flight logs, trained checkpoints (`results/checkpoints/*.pt`), and upstream repositories are **not** stored in this Git repository.
 
-### C. Add a new feature
-The architecture keeps high-level flight logic separate from the specific
-autopilot, so most features slot into one place. Step-by-step recipes for the
-four common cases — new flight command, new autopilot backend, new swarm
-behaviour, more drones — are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+See **[DEPENDENCIES.md](DEPENDENCIES.md)** for the full list of external dependencies, versions, and sources.
 
-Short version: high-level nodes (`swarm_coordinator`, `command_node`) talk to
-drones only through the ROS 2 services in `drone_control_interfaces`, and only
-`px4_interface.py` knows about PX4. Keep it that way and features stay portable.
+| Dependency | Version / Commit | Role |
+|---|---|---|
+| Ubuntu | `24.04` (container) / `26.04.1 LTS` (host) | OS / runtime |
+| Docker & Compose | `osrf/ros:jazzy-desktop` base | Containerized ROS 2 + Gazebo runtime (`drone-sim:jazzy`) |
+| ROS 2 Jazzy | `ros-jazzy-desktop`, `ros-jazzy-ros-gz` | Autonomy middleware (`colcon` workspace) |
+| Gazebo Harmonic | `gz-harmonic` (`gz sim 8.15.0`) | 3D physics and sensor simulation |
+| PX4-Autopilot | `https://github.com/PX4/PX4-Autopilot.git` (`49b856b5`) | Flight stack (`~/PX4-Autopilot`, `px4_sitl_default`) |
+| `px4_msgs` | `https://github.com/PX4/px4_msgs.git` (`8fb8277`) | ROS 2 ↔ PX4 uXRCE-DDS message definitions |
+| Micro XRCE-DDS Agent | `v2.4.3` | Bridges PX4 SITL to ROS 2 `/uav_N/fmu/{in,out}` |
+| Python MARL stack | `numpy>=1.24`, `gymnasium>=0.29`, `pettingzoo>=1.24`, `torch>=2.3`, `matplotlib>=3.8`, `pytest>=7.0` | Headless MARL env & MAPPO training ([`pyproject.toml`](pyproject.toml)) |
+| ArduPilot & QGroundControl *(optional)* | `ArduPilot/ardupilot` (`e8de77a805`), QGC `5.1.5` | Optional native SITL + ground control station |
 
-### D. Heavy components (not in this repo)
-The `setup.sh` bootstrap script documents/pins the third-party stack (PX4, ROS 2,
-Gazebo, XRCE-DDS agent) so every machine ends up identical. If you upgrade any of
-them, update `setup.sh` and note it in [CONTRIBUTING.md](CONTRIBUTING.md).
+---
 
-## Notes
-- This repo tracks **only your custom code** — the sim runtime lives in Docker
-  (`docker/`) and PX4 lives outside the repo (`~/PX4-Autopilot`).
-- Keep large binary assets (Gazebo models, maps) under **Git LFS**.
-- Document any version bumps to PX4 / ROS 2 / Gazebo so all machines stay in sync.
+## Documents & Research Included
+
+| Category | File | Description |
+|---|---|---|
+| Dependencies | [DEPENDENCIES.md](DEPENDENCIES.md) | Complete list of external system, ROS 2, PX4, and Python dependencies |
+| Context | [PORTABLE_CONTEXT.md](PORTABLE_CONTEXT.md) | Project overview, environment notes, and conventions |
+| Architecture | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How to run and extend the simulation stack |
+| Codemap & Topology | [docs/CODEMAP.md](docs/CODEMAP.md), [docs/TOPOLOGY.md](docs/TOPOLOGY.md) | Program inventory, ports, DDS namespaces |
+| Research | [Swarm_Drones_Research.md](docs/research/Swarm_Drones_Research.md) | Literature survey, swarm architectures, GPS-denied nav, PX4 failsafes |
+| Slides | [Drone_Simulation_Deck_v2.pptx](docs/research/Drone_Simulation_Deck_v2.pptx) | Overview deck (*Drone Technology × Integrated Simulation*) |
+| Reference Paper | [Decentralized Control Design for UAV Swarms Communication.pdf](docs/research/Decentralized%20Control%20Design%20for%20UAV%20Swarms%20Communication.pdf) | Decentralized UAV swarm communication paper |
+| Progress Log | [PX4_Gazebo_HexX_Step1-3_Results.md](docs/guides/PX4_Gazebo_HexX_Step1-3_Results.md) | Verified Step 1–3 setup, ROS 2 `swarm_control`, and `gz_hex_x` results |
+| Simulation Guides | [Swarm_Simulation_Management.md](docs/guides/Swarm_Simulation_Management.md), [QGroundControl_Gazebo_Guide.md](docs/guides/QGroundControl_Gazebo_Guide.md) | Fleet launch, QGC setup, worlds, SDF obstacles, airframes |
+| Migration | [Ubuntu_Migration_Guide.md](docs/guides/Ubuntu_Migration_Guide.md) | Syncing workspace & context between Windows and Ubuntu |
+
+---
+
+## Safety Note
+
+All failure injection (GNSS denial, C2 link drop, video cut) is performed **in simulation only**. Never replicate these drills on real aircraft or radio spectrum without authorization.

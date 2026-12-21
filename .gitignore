@@ -12,18 +12,25 @@ venv/
 *.py[cod]
 .pytest_cache/
 
-# ---- PX4 ----
-# PX4-Autopilot is a separate huge repo; don't track it here
+# ---- PX4 & ArduPilot ----
+# External autopilot repos; don't track them here
 PX4-Autopilot/
 build/px4/
 
-# ---- Gazebo / Ignition caches ----
+# ---- Gazebo / Ignition caches & logs ----
 .ignition/
 .gazebo/
 *.log
+runs/
+logs/
+*.ulg
+*.bag
+*.db3
+*.AppImage
 
-# ---- Micro XRCE-DDS Agent ----
-# (built separately; not part of this repo)
+# ---- Trained model checkpoints ----
+results/checkpoints/
+*.pt
 
 # ---- Editor / OS noise ----
 .vscode/
@@ -31,12 +38,6 @@ build/px4/
 *.swp
 .DS_Store
 
-# ---- Large binary assets (track with Git LFS instead) ----
-# Uncomment the next two lines after running `git lfs install`
-# *.sdf
-# *.dae
-# *.stl
-
-# cloned ROS message package (dependency, not our code)
+# ---- Cloned ROS message/interface dependencies (not our code) ----
 ros2_ws/src/px4_msgs/
 ros2_ws/src/px4-ros2-interface-lib/
