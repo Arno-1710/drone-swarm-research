@@ -28,9 +28,11 @@ logs/
 *.db3
 *.AppImage
 
-# ---- Trained model checkpoints ----
+# ---- Trained model checkpoints & binary docs ----
 results/checkpoints/
 *.pt
+*.pdf
+*.pptx
 
 # ---- Editor / OS noise ----
 .vscode/

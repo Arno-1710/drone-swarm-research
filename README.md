@@ -91,8 +91,6 @@ See **[DEPENDENCIES.md](DEPENDENCIES.md)** for the full list of external depende
 | Architecture | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How to run and extend the simulation stack |
 | Codemap & Topology | [docs/CODEMAP.md](docs/CODEMAP.md), [docs/TOPOLOGY.md](docs/TOPOLOGY.md) | Program inventory, ports, DDS namespaces |
 | Research | [Swarm_Drones_Research.md](docs/research/Swarm_Drones_Research.md) | Literature survey, swarm architectures, GPS-denied nav, PX4 failsafes |
-| Slides | [Drone_Simulation_Deck_v2.pptx](docs/research/Drone_Simulation_Deck_v2.pptx) | Overview deck (*Drone Technology × Integrated Simulation*) |
-| Reference Paper | [Decentralized Control Design for UAV Swarms Communication.pdf](docs/research/Decentralized%20Control%20Design%20for%20UAV%20Swarms%20Communication.pdf) | Decentralized UAV swarm communication paper |
 | Progress Log | [PX4_Gazebo_HexX_Step1-3_Results.md](docs/guides/PX4_Gazebo_HexX_Step1-3_Results.md) | Verified Step 1–3 setup, ROS 2 `swarm_control`, and `gz_hex_x` results |
 | Simulation Guides | [Swarm_Simulation_Management.md](docs/guides/Swarm_Simulation_Management.md), [QGroundControl_Gazebo_Guide.md](docs/guides/QGroundControl_Gazebo_Guide.md) | Fleet launch, QGC setup, worlds, SDF obstacles, airframes |
 | Migration | [Ubuntu_Migration_Guide.md](docs/guides/Ubuntu_Migration_Guide.md) | Syncing workspace & context between Windows and Ubuntu |
